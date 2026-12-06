@@ -351,7 +351,7 @@ def main() -> None:
             dt = now - previous
             previous = now
 
-            def due(name: str, rate_hz: float) -> bool:
+            def due(name: str, rate_hz: float, now: float = now) -> bool:
                 if now - last_sent.get(name, 0.0) >= 1.0 / rate_hz:
                     last_sent[name] = now
                     return True
