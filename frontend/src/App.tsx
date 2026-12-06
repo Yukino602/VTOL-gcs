@@ -1,35 +1,30 @@
 import { useTelemetry } from './useTelemetry'
-import { StatusBar } from './components/StatusBar'
-import {
-  BatteryCard,
-  FlightCard,
-  LinkCard,
-  MessagesCard,
-  PayloadCard,
-  PositionCard,
-  TiltCard,
-} from './components/Cards'
+import { useHistory } from './useHistory'
+import { Header } from './components/Header'
+import { HeroView } from './components/HeroView'
+import { DetailsTabs } from './components/DetailsTabs'
+import { AttentionPanel, BatteryPanel, EfficiencyPanel, TiltPanel } from './components/SidePanels'
 
 export default function App() {
   const { data, socketOpen, sendCommand, isStale } = useTelemetry()
-  const cardProps = { data, isStale }
+  const { samples, armedAt, windowS } = useHistory(data)
+  const panelProps = { data, isStale }
 
   return (
     <div className="app">
-      <StatusBar data={data} socketOpen={socketOpen} sendCommand={sendCommand} />
-      <main className="grid">
-        <div className="video-placeholder">
-          <span>Live video</span>
-          <small>Arrives later from the Raspberry Pi over WiFi</small>
-        </div>
-        <FlightCard {...cardProps} />
-        <BatteryCard {...cardProps} />
-        <TiltCard {...cardProps} />
-        <PositionCard {...cardProps} />
-        <PayloadCard {...cardProps} />
-        <LinkCard {...cardProps} />
-        <MessagesCard data={data} />
-      </main>
+      <Header data={data} socketOpen={socketOpen} armedAt={armedAt} sendCommand={sendCommand} />
+      <div className="layout">
+        <main className="layout__main">
+          <HeroView data={data} samples={samples} />
+          <DetailsTabs data={data} samples={samples} windowS={windowS} isStale={isStale} />
+        </main>
+        <aside className="layout__side">
+          <AttentionPanel {...panelProps} socketOpen={socketOpen} />
+          <TiltPanel {...panelProps} />
+          <BatteryPanel {...panelProps} />
+          <EfficiencyPanel {...panelProps} />
+        </aside>
+      </div>
     </div>
   )
 }
