@@ -35,37 +35,60 @@ SiK 915 MHz telemetry radio (air)  ~~~ radio ~~~  SiK radio (ground) ──USB�
 
 ```
 vtol-gcs/
-├── mock_drone/   # Fake drone that sends MAVLink messages for development
-├── backend/      # Reads MAVLink, serves live data over WebSocket, records flights
-├── frontend/     # React dashboard
-└── docs/         # Message contract, design notes
+├── mock_drone/
+│   └── mock_drone.py      # Fake flight controller: sends the contract messages, answers commands
+├── backend/
+│   ├── config.py          # Connection (mock / COM port), rates, timeouts
+│   ├── telemetry.py       # Reads MAVLink, keeps latest values, sends commands, records .tlog
+│   ├── main.py            # FastAPI: /api/state, /api/health, WebSocket /ws
+│   └── recordings/        # Flight recordings (git-ignored)
+├── frontend/              # React + TypeScript dashboard (see frontend/README.md)
+└── docs/
+    └── message-contract.md  # What the firmware sends and the GCS expects
 ```
 
 ## Getting started
 
-### 1. Mock drone
+You need **Python 3.11+** and **Node.js 20+**. Run each part in its own terminal.
+
+### 0. One-time setup
 ```bash
-cd mock_drone
-pip install -r requirements.txt
-python mock_drone.py            # sends MAVLink to udp:127.0.0.1:14550
+python -m venv .venv
+# Windows:      .venv\Scripts\activate
+# macOS/Linux:  source .venv/bin/activate
+pip install -r backend/requirements.txt
+cd frontend && npm install
 ```
 
-### 2. Backend
+### 1. Mock drone (terminal 1)
+```bash
+python mock_drone/mock_drone.py
+```
+It takes off, transitions to forward flight and circles. Options:
+`--fault low_battery`, `--fault link_drop`, `--no-auto-arm`.
+
+### 2. Backend (terminal 2)
 ```bash
 cd backend
-pip install -r requirements.txt
-uvicorn main:app --reload       # http://localhost:8000, WebSocket at /ws
+uvicorn main:app --reload       # http://localhost:8000/api/state, WebSocket at /ws
 ```
 
-### 3. Frontend
+### 3. Frontend (terminal 3)
 ```bash
 cd frontend
-npm install
-npm run dev                     # http://localhost:5173
+npm run dev                     # open http://localhost:5173
 ```
 
-To use the real radio instead of the mock drone, set the connection in the backend config,
-e.g. `COM5` at `57600` baud (Windows) or `/dev/ttyUSB0` (Linux/macOS).
+### Using the real radio
+Plug in the SiK ground radio and point the backend at its port instead of the mock drone:
+```bash
+# Windows (PowerShell)
+$env:GCS_CONNECTION = "COM5"; uvicorn main:app
+# macOS/Linux
+GCS_CONNECTION=/dev/ttyUSB0 uvicorn main:app
+```
+Other settings (baud, stale timeout, recording folder) are in `backend/config.py`.
+Every session is recorded to `backend/recordings/*.tlog`, which also opens in QGroundControl.
 
 ## MAVLink message contract
 
@@ -86,11 +109,12 @@ The firmware and the GCS both build to this list. See `docs/` for full details.
 
 ## Roadmap
 
-- [ ] Mock drone sending the full message set
-- [ ] Backend: MAVLink → WebSocket, flight recording
-- [ ] Dashboard: battery, attitude, speed/height tapes, map, alerts
-- [ ] Stale-data warnings (greyed out after 2 s without updates)
-- [ ] Commands: hold-to-disarm, land, return home
+- [x] Mock drone sending the full message set
+- [x] Backend: MAVLink → WebSocket, flight recording
+- [x] Starter dashboard: flight, battery, rotors, position, payload, link, messages
+- [x] Stale-data warnings (greyed out after 2 s without updates)
+- [x] Commands: hold-to-arm/disarm, land, return home
+- [ ] Mockup-level UI: video hero, speed/height tapes, attitude indicator, tilt dial, map
 - [ ] Log replay
 - [ ] Test with real SiK radios and flight controller
 - [ ] Live video panel
