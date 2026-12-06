@@ -38,7 +38,6 @@ COMMANDS = {
     "land": (mav_enums.MAV_CMD_NAV_LAND, []),
     "rtl": (mav_enums.MAV_CMD_NAV_RETURN_TO_LAUNCH, []),
 }
-COMMAND_LABELS = {cmd: name for name, (cmd, _) in COMMANDS.items()}
 
 SEVERITY_LEVEL = {  # MAV_SEVERITY -> what the UI colours by
     0: "warning", 1: "warning", 2: "warning", 3: "warning",
@@ -75,6 +74,8 @@ class MavlinkLink:
         }
         self._last_seen: dict[str, float] = {}
         self._messages: deque[dict] = deque(maxlen=50)
+        # arm/disarm/force_disarm share one MAVLink command id, so remember which name was sent
+        self._last_sent_name: dict[int, str] = {}
 
     # --- lifecycle ------------------------------------------------------
     def start(self) -> None:
@@ -118,6 +119,7 @@ class MavlinkLink:
             return False
         command, params = COMMANDS[name]
         params = (params + [0] * 7)[:7]
+        self._last_sent_name[command] = name
         with self._send_lock:
             self._conn.mav.command_long_send(
                 config.TARGET_SYSTEM, config.TARGET_COMPONENT, command, 0, *params)
@@ -227,7 +229,7 @@ class MavlinkLink:
             text = msg.text.rstrip("\x00") if isinstance(msg.text, str) else msg.text.decode().rstrip("\x00")
             self._add_message(SEVERITY_LEVEL.get(msg.severity, "info"), text)
         elif kind == "COMMAND_ACK":
-            label = COMMAND_LABELS.get(msg.command, str(msg.command))
+            label = self._last_sent_name.get(msg.command, str(msg.command))
             accepted = msg.result == mav_enums.MAV_RESULT_ACCEPTED
             result = mav_enums.enums["MAV_RESULT"][msg.result].name.replace("MAV_RESULT_", "").lower()
             self._add_message("info" if accepted else "caution", f"{label}: {result}")

@@ -1,4 +1,13 @@
 /** Formats a number, or shows a dash when the value hasn't arrived yet. */
 export function fmt(value: number | null | undefined, digits = 1): string {
-  return value === null || value === undefined ? '–' : value.toFixed(digits)
+  return value === null || value === undefined || Number.isNaN(value) ? '–' : value.toFixed(digits)
 }
+
+/** 125 -> "02:05" */
+export function fmtDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const m = Math.floor(s / 60)
+  return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
