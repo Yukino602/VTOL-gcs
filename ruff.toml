@@ -1,0 +1,8 @@
+# Python lint settings (used by CI: `ruff check backend mock_drone tests`)
+target-version = "py311"
+line-length = 120
+src = ["backend", "mock_drone", "tests"]
+
+[lint]
+# pycodestyle errors/warnings, pyflakes, import order, likely bugs, modern syntax
+select = ["E", "W", "F", "I", "B", "UP"]
