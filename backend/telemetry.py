@@ -31,6 +31,17 @@ MODE_NAMES = {
 }
 FORCE_DISARM_MAGIC = 21196
 
+# Messages to ask the flight controller for, and how often (Hz). ArduPilot only streams
+# on a telemetry UART when a GCS asks (or SRn_* params are set), so we ask ourselves.
+STREAM_RATES_HZ = {
+    "ATTITUDE": 10,
+    "VFR_HUD": 5,
+    "GLOBAL_POSITION_INT": 5,
+    "SERVO_OUTPUT_RAW": 5,
+    "SYS_STATUS": 2,
+}
+STREAM_REQUEST_EVERY_S = 5.0  # re-ask until data flows (radio may link up after we start)
+
 COMMANDS = {
     "arm": (mav_enums.MAV_CMD_COMPONENT_ARM_DISARM, [1, 0]),
     "disarm": (mav_enums.MAV_CMD_COMPONENT_ARM_DISARM, [0, 0]),
@@ -149,8 +160,12 @@ class MavlinkLink:
 
     def _read_loop(self) -> None:
         last_gcs_heartbeat = 0.0
+        last_stream_request = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
+            if now - last_stream_request >= STREAM_REQUEST_EVERY_S and self._needs_streams(now):
+                last_stream_request = now
+                self._request_streams()
             if now - last_gcs_heartbeat >= 1.0:  # lets the drone know the GCS is alive
                 last_gcs_heartbeat = now
                 with self._send_lock:
@@ -164,6 +179,24 @@ class MavlinkLink:
                 continue  # our own echo
             self._handle(msg)
 
+    def _needs_streams(self, now: float) -> bool:
+        """True when the drone is alive but the main data isn't arriving yet."""
+        with self._lock:
+            hb = self._last_seen.get("HEARTBEAT")
+            att = self._last_seen.get("ATTITUDE")
+        alive = hb is not None and now - hb < config.LINK_LOST_AFTER_S
+        return alive and (att is None or now - att > config.STALE_AFTER_S)
+
+    def _request_streams(self) -> None:
+        with self._send_lock:
+            for name, hz in STREAM_RATES_HZ.items():
+                msg_id = getattr(mav_enums, f"MAVLINK_MSG_ID_{name}")
+                self._conn.mav.command_long_send(
+                    config.TARGET_SYSTEM, config.TARGET_COMPONENT,
+                    mav_enums.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                    msg_id, int(1e6 / hz), 0, 0, 0, 0, 0)
+        self._add_message("info", "Requested telemetry streams from the flight controller")
+
     # --- message decoding ------------------------------------------------
     def _handle(self, msg) -> None:
         kind = msg.get_type()
@@ -175,7 +208,10 @@ class MavlinkLink:
                 if msg.type == mav_enums.MAV_TYPE_GCS:
                     return
                 s["armed"] = bool(msg.base_mode & mav_enums.MAV_MODE_FLAG_SAFETY_ARMED)
-                s["mode"] = MODE_NAMES.get(msg.custom_mode, f"Unknown ({msg.custom_mode})")
+                if msg.autopilot == mav_enums.MAV_AUTOPILOT_ARDUPILOTMEGA:
+                    s["mode"] = mavutil.mode_string_v10(msg)  # e.g. STABILIZE, QHOVER
+                else:  # our own firmware
+                    s["mode"] = MODE_NAMES.get(msg.custom_mode, f"Unknown ({msg.custom_mode})")
 
             elif kind == "ATTITUDE":
                 s["attitude"] = {
