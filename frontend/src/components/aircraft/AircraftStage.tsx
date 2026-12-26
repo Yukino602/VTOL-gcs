@@ -9,13 +9,13 @@ import { PartCard } from './PartCard'
 import { partHealth, PARTS, type PartId, type Vec3 } from './parts'
 import { VtolModel } from './VtolModel'
 
-const HOME_VIEW: Vec3 = [-1.25, 0.85, -1.6]
-const HOME_TARGET: Vec3 = [0, -0.02, -0.02]
+const HOME_VIEW: Vec3 = [-1.15, 0.72, -1.55]
+const HOME_TARGET: Vec3 = [0, -0.03, 0.05]
 const FLOOR_Y = -0.32
 
 const STAGE = {
-  night: { ink: '#a9bccb', accent: '#f062b4', shadow: 0.65, light: 1.5, env: 0.55 },
-  day: { ink: '#33475a', accent: '#b0177a', shadow: 0.4, light: 2.2, env: 0.9 },
+  night: { ink: '#a9bccb', accent: '#f062b4', shadow: 0.65, light: 2.2, env: 0.85 },
+  day: { ink: '#33475a', accent: '#b0177a', shadow: 0.4, light: 2.4, env: 1 },
 }
 
 /** Camera position and target. Phones get more distance, so the wings fit across the narrow screen. */
@@ -139,10 +139,12 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
     setSelected(id)
     // Aim to the side of the part (or below it on a phone) so the card doesn't cover it
     const eye = new THREE.Vector3(...p.view)
-    const at = new THREE.Vector3(...p.anchor).multiplyScalar(0.75)
+    const at = new THREE.Vector3(...p.anchor)
+    const distance = eye.distanceTo(at)
+    if (distance > 0.6) at.multiplyScalar(0.75) // far views keep more of the aircraft in frame
     const right = at.clone().sub(eye).cross(new THREE.Vector3(0, 1, 0)).normalize()
-    if (isNarrow()) at.y -= 0.42
-    else at.addScaledVector(right, 0.2)
+    if (isNarrow()) at.y -= distance * 0.33
+    else at.addScaledVector(right, distance * 0.15)
     lookFrom(eye, at)
   }
 
@@ -162,16 +164,26 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
           frameloop="demand"
           dpr={[1, 2]}
           shadows
-          camera={{ position: HOME_VIEW, fov: 34, near: 0.05, far: 20 }}
+          gl={{ toneMapping: THREE.NeutralToneMapping }}
+          camera={{ position: HOME_VIEW, fov: 34, near: 0.02, far: 20 }}
           onPointerMissed={() => selected && goHome()}
           aria-label="3D model of the aircraft"
         >
           <hemisphereLight args={['#dfeaf3', '#3a4753', look.light * 0.5]} />
-          <directionalLight position={[-1.6, 3, -1.4]} intensity={look.light} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.0004} shadow-normalBias={0.01}>
-            <orthographicCamera attach="shadow-camera" args={[-1.2, 1.2, 1.2, -1.2, 0.5, 6]} />
+          {/* Looking inside, all the shadow detail goes to the body, so even small chips cast a crisp one */}
+          <directionalLight
+            key={seeInside ? 'inside' : 'outside'}
+            position={[-1.6, 3, -1.4]}
+            intensity={look.light * (seeInside ? 1.25 : 1)}
+            castShadow
+            shadow-mapSize={seeInside ? [4096, 4096] : [2048, 2048]}
+            shadow-bias={seeInside ? -0.00005 : -0.0004}
+            shadow-normalBias={seeInside ? 0.0004 : 0.01}
+          >
+            <orthographicCamera attach="shadow-camera" args={seeInside ? [-0.38, 0.38, 0.38, -0.38, 2.5, 5] : [-1.2, 1.2, 1.2, -1.2, 0.5, 6]} />
           </directionalLight>
           {/* Studio reflections built here, not downloaded, so this works with no internet */}
-          <Environment resolution={128} frames={1} environmentIntensity={look.env}>
+          <Environment resolution={512} frames={1} environmentIntensity={look.env * (seeInside ? 1.7 : 1)}>
             <Lightformer intensity={3} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[5, 2, 1]} />
             <Lightformer intensity={2} position={[-4, 1, -1]} rotation-y={Math.PI / 2} scale={[4, 1, 1]} />
             <Lightformer intensity={1.5} position={[4, 1, 2]} rotation-y={-Math.PI / 2} scale={[4, 0.6, 1]} />
@@ -196,7 +208,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
 
           <CameraControls
             ref={attachControls}
-            minDistance={0.7}
+            minDistance={0.07}
             maxDistance={4.2}
             maxPolarAngle={Math.PI * 0.56}
             smoothTime={0.35}
@@ -205,7 +217,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
           />
         </Canvas>
         <div className="stage__markers">
-          {PARTS.map((p) => (
+          {PARTS.filter((p) => !p.insideOnly || seeInside).map((p) => (
             <button
               key={p.id}
               type="button"
@@ -239,8 +251,8 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
         <button type="button" className={`seg ${seeInside ? 'seg--on' : ''}`} aria-pressed={seeInside} disabled={!!part?.internal} onClick={() => setInside(!inside)}>
           See inside
         </button>
-        <button type="button" className="seg seg--icon" aria-label="Zoom in" onClick={() => void controls.current?.dolly(0.35, true)}>+</button>
-        <button type="button" className="seg seg--icon" aria-label="Zoom out" onClick={() => void controls.current?.dolly(-0.35, true)}>−</button>
+        <button type="button" className="seg seg--icon" aria-label="Zoom in" onClick={() => void controls.current?.dolly((controls.current?.distance ?? 1) * 0.25, true)}>+</button>
+        <button type="button" className="seg seg--icon" aria-label="Zoom out" onClick={() => void controls.current?.dolly((controls.current?.distance ?? 1) * -0.3, true)}>−</button>
         <button type="button" className="seg" onClick={() => goHome()}>Reset view</button>
       </div>
 

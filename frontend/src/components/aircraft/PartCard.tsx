@@ -1,5 +1,5 @@
 import type { Telemetry } from '../../types'
-import { partHealth, type PartInfo } from './parts'
+import { partHealth, type Choice, type PartInfo } from './parts'
 
 interface PartCardProps {
   part: PartInfo
@@ -7,6 +7,8 @@ interface PartCardProps {
   isStale: (m: string) => boolean
   onClose: () => void
 }
+
+const CHOICE: Record<Choice, string> = { bought: 'Bought', report: 'Picked in our report', open: 'Not chosen yet' }
 
 /** Live readings for the part picked on the 3D model. */
 export function PartCard({ part, data, isStale, onClose }: PartCardProps) {
@@ -39,6 +41,15 @@ export function PartCard({ part, data, isStale, onClose }: PartCardProps) {
           ))}
         </dl>
       )}
+      <div className="part-card__product">
+        <strong>{part.product}</strong>
+        <span className={`tag tag--${part.choice}`}>{CHOICE[part.choice]}</span>
+        {part.specs?.map((s) => (
+          <span key={s.label} className="part-card__spec">
+            {s.label}: {s.value} {s.unit}
+          </span>
+        ))}
+      </div>
       {!live && age !== undefined && <span className="muted small">Last update {Math.round(age)} s ago</span>}
     </aside>
   )

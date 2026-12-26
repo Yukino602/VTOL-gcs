@@ -1,148 +1,66 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { useContext, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { clamp } from '../../format'
 import type { Telemetry } from '../../types'
+import { Finish, Part } from './Finish'
 import {
-  bladeGeometry,
   bodyGeometry,
   elevonAxis,
   elevonGeometry,
   elevonPivot,
-  innerEdgeGeometry,
-  PROP_RADIUS,
-  tipEdgeGeometry,
+  legGeometry,
+  nacelleGeometry,
+  noseGeometry,
+  payloadGeometry,
+  seamGeometry,
+  sparGeometry,
+  tailEdgeGeometry,
+  tailGeometry,
   wingGeometry,
-  wingletGeometry,
+  wingTipGeometry,
 } from './geometry'
-import type { PartId } from './parts'
+import { Battery, FlightController, Harness, Receiver, SpeedController, TelemetryRadio } from './Electronics'
+import { GimbalCamera, Gps, Rotor, TiltHead, TiltServo } from './Hardware'
+import { HighlightContext, noRaycast, type Highlight } from './highlight'
 
 const rad = THREE.MathUtils.degToRad
+const ROTOR_X = 0.4
+const PIVOT: [number, number] = [0.034, -0.15] // height and length position of the tilt axle
 
-interface Highlight {
-  hovered: PartId | null
-  selected: PartId | null
-  seeInside: boolean
-  onHover: (id: PartId | null) => void
-  onSelect: (id: PartId) => void
-}
-const HighlightContext = createContext<Highlight | null>(null)
-const GlowContext = createContext(0)
-
-/** Groups the meshes of one clickable part: hover and selection light it up. */
-function Part({ id, children }: { id: PartId; children: ReactNode }) {
-  const h = useContext(HighlightContext)!
-  const glow = h.selected === id ? 0.3 : h.hovered === id ? 0.16 : 0
-  return (
-    <group
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation()
-        if (e.delta < 6) h.onSelect(id) // a drag is a camera move, not a click
-      }}
-      onPointerOver={(e: ThreeEvent<PointerEvent>) => {
-        e.stopPropagation()
-        h.onHover(id)
-      }}
-      onPointerOut={() => h.onHover(null)}
-    >
-      <GlowContext.Provider value={glow}>{children}</GlowContext.Provider>
-    </group>
-  )
-}
-
-const FINISH = {
-  paint: { color: '#e4e9ed', roughness: 0.42, metalness: 0.05 },
-  carbon: { color: '#262d35', roughness: 0.5, metalness: 0.25 },
-  metal: { color: '#8b97a3', roughness: 0.28, metalness: 0.85 },
-  pack: { color: '#2f5f8a', roughness: 0.55, metalness: 0.1 },
-  board: { color: '#1f6b54', roughness: 0.6, metalness: 0.1 },
-  glass: { color: '#0c1319', roughness: 0.08, metalness: 0.4 },
-} as const
-
-function Finish({ of, shell = false }: { of: keyof typeof FINISH; shell?: boolean }) {
-  const glow = useContext(GlowContext)
-  const { seeInside } = useContext(HighlightContext)!
-  const ghost = shell && seeInside
-  return (
-    <meshStandardMaterial
-      key={ghost ? 'ghost' : 'solid'}
-      {...FINISH[of]}
-      emissive="#d6248f"
-      emissiveIntensity={glow}
-      side={THREE.DoubleSide}
-      transparent={ghost}
-      opacity={ghost ? 0.16 : 1}
-      depthWrite={!ghost}
-    />
-  )
-}
-
-/** Clicks should pass through the see-through shell to the parts inside. */
-const noRaycast = () => null
-
-function Motor({ spin }: { spin: (g: THREE.Group | null, blur: THREE.Mesh | null) => void }) {
-  const prop = useRef<THREE.Group>(null)
-  const blur = useRef<THREE.Mesh>(null)
-  useEffect(() => spin(prop.current, blur.current), [spin])
-  return (
-    <>
-      <mesh position={[0, 0.03, 0]}>
-        <cylinderGeometry args={[0.031, 0.031, 0.034, 32]} />
-        <Finish of="metal" />
-      </mesh>
-      <mesh position={[0, 0.054, 0]}>
-        <cylinderGeometry args={[0.026, 0.032, 0.012, 32]} />
-        <Finish of="carbon" />
-      </mesh>
-      <group ref={prop} position={[0, 0.068, 0]}>
-        <mesh>
-          <cylinderGeometry args={[0.012, 0.018, 0.018, 24]} />
-          <Finish of="metal" />
-        </mesh>
-        {[0, Math.PI].map((a) => (
-          <mesh key={a} geometry={bladeGeometry} rotation={[0, a, 0]} castShadow>
-            <Finish of="carbon" />
-          </mesh>
-        ))}
-      </group>
-      <mesh ref={blur} position={[0, 0.069, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
-        <ringGeometry args={[0.03, PROP_RADIUS, 64]} />
-        <meshBasicMaterial color="#9fb2c2" transparent opacity={0.2} side={THREE.DoubleSide} depthWrite={false} />
-      </mesh>
-    </>
-  )
-}
-
-function HalfWing({ side, elevonRef }: { side: 1 | -1; elevonRef: React.RefObject<THREE.Group | null> }) {
+/** One half of the wing. The left half is a mirrored copy. */
+function HalfWing({ side, elevonRef }: { side: 1 | -1; elevonRef: RefObject<THREE.Group | null> }) {
   const { seeInside } = useContext(HighlightContext)!
   const pass = seeInside ? { raycast: noRaycast } : {}
   return (
     <group scale={[side, 1, 1]}>
-      {[wingGeometry, innerEdgeGeometry, tipEdgeGeometry].map((g, i) => (
-        <mesh key={i} geometry={g} castShadow {...pass}>
-          <Finish of="paint" shell />
-        </mesh>
-      ))}
-      <mesh geometry={wingletGeometry} position={[0.748, 0.018, 0]} rotation={[0, 0, rad(78)]} castShadow>
+      <mesh geometry={wingGeometry} castShadow={!seeInside} receiveShadow {...pass}>
+        <Finish of="paint" shell />
+      </mesh>
+      <mesh geometry={wingTipGeometry} castShadow={!seeInside} {...pass}>
+        <Finish of="charcoal" shell />
+      </mesh>
+      {/* Carbon spar that stiffens the foam wing */}
+      <mesh geometry={sparGeometry} position={[0.35, 0.062, -0.012]} rotation={[0, 0, Math.PI / 2 + 0.028]} castShadow receiveShadow>
         <Finish of="carbon" />
       </mesh>
       {/* Navigation lights: red on the left, green on the right, like every aircraft */}
-      <mesh position={[0.752, 0.018, 0.075]}>
-        <sphereGeometry args={[0.009, 16, 16]} />
+      <mesh position={[0.735, 0.086, -0.032]}>
+        <sphereGeometry args={[0.006, 16, 16]} />
         <meshBasicMaterial color={side === 1 ? '#2fe07f' : '#ff4438'} toneMapped={false} />
       </mesh>
       <Part id={side === 1 ? 'elevon-right' : 'elevon-left'}>
         <group ref={elevonRef} position={elevonPivot}>
           <mesh geometry={elevonGeometry} castShadow>
-            <Finish of="carbon" />
+            <Finish of="charcoal" />
           </mesh>
         </group>
+        {/* Control horn under the elevon */}
+        <mesh position={[0.56, 0.052, 0.118]}>
+          <boxGeometry args={[0.002, 0.024, 0.012]} />
+          <Finish of="plastic" />
+        </mesh>
       </Part>
-      {/* Boom that carries the tilting rotor */}
-      <mesh position={[0.42, -0.004, -0.16]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <capsuleGeometry args={[0.015, 0.44, 8, 20]} />
-        <Finish of="carbon" />
-      </mesh>
     </group>
   )
 }
@@ -172,7 +90,7 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
       [0, 1, 2].map((i) => (prop: THREE.Group | null, blur: THREE.Mesh | null) => {
         if (!prop || !blur) return
         // Park the blades at an angle. Lined up with the tilt hinge, a tilted rotor would still look level
-        if (props.current[i]?.prop !== prop) prop.rotation.y = i === 1 ? -0.9 : 0.9
+        if (props.current[i]?.prop !== prop) prop.rotation.y = i === 1 ? -0.5 : 0.5
         props.current[i] = { prop, blur }
       }),
     [],
@@ -224,124 +142,135 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
   return (
     <HighlightContext.Provider value={highlight}>
       <group ref={body}>
-        <mesh geometry={bodyGeometry} scale={[1, 0.86, 1]} castShadow {...pass}>
+        <mesh geometry={bodyGeometry} castShadow={!highlight.seeInside} receiveShadow {...pass}>
           <Finish of="paint" shell />
+        </mesh>
+        <mesh geometry={noseGeometry} castShadow={!highlight.seeInside} {...pass}>
+          <Finish of="charcoal" shell />
+        </mesh>
+        <mesh geometry={seamGeometry} raycast={noRaycast}>
+          <Finish of="seam" shell />
         </mesh>
         <HalfWing side={1} elevonRef={elevonRight} />
         <HalfWing side={-1} elevonRef={elevonLeft} />
 
         {([-1, 1] as const).map((s) => (
           <Part key={s} id={s === 1 ? 'front-right' : 'front-left'}>
-            <group position={[0.42 * s, 0, -0.4]}>
-              <mesh rotation={[0, 0, Math.PI / 2]}>
-                <cylinderGeometry args={[0.022, 0.022, 0.052, 24]} />
-                <Finish of="metal" />
-              </mesh>
+            <mesh geometry={nacelleGeometry} position={[ROTOR_X * s, 0, 0]} castShadow>
+              <Finish of="charcoal" />
+            </mesh>
+            <group position={[ROTOR_X * s, ...PIVOT]}>
+              <TiltServo side={s} />
               <group ref={s === 1 ? tiltRight : tiltLeft}>
-                <Motor spin={spinners[s === 1 ? 1 : 0]} />
+                <TiltHead />
+                <group position={[0, 0.038, 0]}>
+                  <Rotor kind="front" reverse={s === 1} spin={spinners[s === 1 ? 1 : 0]} />
+                </group>
               </group>
             </group>
           </Part>
         ))}
 
         <Part id="rear">
-          <group position={[0, 0.026, 0.55]}>
-            <mesh position={[0, 0, 0]}>
-              <cylinderGeometry args={[0.028, 0.034, 0.03, 24]} />
-              <Finish of="carbon" />
+          <group position={[0, 0.054, 0.42]}>
+            <mesh position={[0, 0.003, 0]}>
+              <cylinderGeometry args={[0.018, 0.024, 0.012, 32]} />
+              <Finish of="charcoal" />
             </mesh>
-            <Motor spin={spinners[2]} />
+            <group position={[0, 0.009, 0]}>
+              <Rotor kind="rear" spin={spinners[2]} />
+            </group>
           </group>
         </Part>
 
+        {/* V tail, behind the rear rotor so its wash passes underneath */}
+        <Part id="tail">
+          {([-1, 1] as const).map((s) => (
+            <group key={s} scale={[s, 1, 1]}>
+              <group position={[0.008, 0.036, 0.535]} rotation={[0, 0, rad(40)]}>
+                <mesh geometry={tailGeometry} castShadow>
+                  <Finish of="paint" />
+                </mesh>
+                <mesh geometry={tailEdgeGeometry} castShadow>
+                  <Finish of="charcoal" />
+                </mesh>
+              </group>
+            </group>
+          ))}
+        </Part>
+
         <Part id="gps">
-          <mesh position={[0, 0.078, 0.2]}>
-            <cylinderGeometry args={[0.032, 0.036, 0.016, 32]} />
-            <Finish of="carbon" />
-          </mesh>
+          <group position={[0, 0.062, 0.245]}>
+            <Gps />
+          </group>
         </Part>
 
         <Part id="pitot">
-          <mesh position={[0, 0, -0.68]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.0045, 0.0065, 0.12, 16]} />
-            <Finish of="metal" />
+          <mesh position={[0, -0.012, -0.515]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.0028, 0.004, 0.1, 20]} />
+            <Finish of="steel" />
+          </mesh>
+          <mesh position={[0, -0.012, -0.468]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.007, 0.012, 0.014, 24]} />
+            <Finish of="plastic" />
           </mesh>
         </Part>
 
         <Part id="camera">
-          <mesh position={[0, -0.074, -0.47]}>
-            <cylinderGeometry args={[0.026, 0.03, 0.02, 32]} />
-            <Finish of="carbon" />
-          </mesh>
-          <mesh position={[0, -0.106, -0.47]}>
-            <sphereGeometry args={[0.032, 32, 32]} />
-            <Finish of="carbon" />
-          </mesh>
-          <mesh position={[0, -0.112, -0.496]} rotation={[Math.PI / 2 - 0.2, 0, 0]}>
-            <cylinderGeometry args={[0.016, 0.016, 0.016, 32]} />
-            <Finish of="glass" />
-          </mesh>
+          <group position={[0, -0.077, -0.29]}>
+            <GimbalCamera />
+          </group>
         </Part>
 
         <Part id="payload">
-          <mesh position={[0, -0.088, -0.08]} castShadow>
-            <boxGeometry args={[0.1, 0.034, 0.17]} />
-            <Finish of="carbon" />
+          <mesh geometry={payloadGeometry} castShadow>
+            <Finish of="charcoal" />
           </mesh>
-          {[-0.022, 0.022].map((x) => (
-            <mesh key={x} position={[x, -0.107, -0.12]}>
-              <cylinderGeometry args={[0.012, 0.012, 0.008, 24]} />
+          {/* Rangefinder: one lens sends light, the other sees it come back */}
+          {[-0.014, 0.014].map((x) => (
+            <mesh key={x} position={[x, -0.112, -0.02]}>
+              <cylinderGeometry args={[0.0085, 0.0085, 0.006, 28]} />
               <Finish of="glass" />
             </mesh>
           ))}
         </Part>
 
         <Part id="battery">
-          <mesh position={[0, 0.0, -0.27]}>
-            <boxGeometry args={[0.086, 0.07, 0.2]} />
-            <Finish of="pack" />
-          </mesh>
-          {[-0.33, -0.21].map((z) => (
-            <mesh key={z} position={[0, 0, z]}>
-              <boxGeometry args={[0.089, 0.073, 0.016]} />
-              <Finish of="carbon" />
-            </mesh>
-          ))}
+          <Battery />
+        </Part>
+        <Part id="esc">
+          <group position={[0, -0.034, 0.066]}>
+            <SpeedController />
+          </group>
         </Part>
         <Part id="controller">
-          <mesh position={[0, 0.012, 0.02]}>
-            <boxGeometry args={[0.07, 0.008, 0.09]} />
-            <Finish of="board" />
-          </mesh>
-          <mesh position={[0, 0.021, 0.02]}>
-            <boxGeometry args={[0.026, 0.008, 0.026]} />
-            <Finish of="carbon" />
-          </mesh>
+          <group position={[0, -0.018, 0.066]}>
+            <FlightController />
+          </group>
+        </Part>
+        <Part id="receiver">
+          <group position={[-0.022, -0.016, 0.125]}>
+            <Receiver />
+          </group>
         </Part>
         <Part id="radio">
-          <mesh position={[0, -0.006, 0.31]}>
-            <boxGeometry args={[0.03, 0.016, 0.06]} />
-            <Finish of="pack" />
-          </mesh>
-          <mesh position={[0, -0.105, 0.33]}>
-            <cylinderGeometry args={[0.004, 0.004, 0.16, 12]} />
-            <Finish of="carbon" />
-          </mesh>
+          <group position={[0.006, -0.012, 0.2]}>
+            <TelemetryRadio />
+          </group>
         </Part>
+        {highlight.seeInside && <Harness />}
 
-        {/* Landing legs */}
-        {([-1, 1] as const).map((s) => (
-          <group key={s}>
-            {[-0.2, 0.12].map((z) => (
-              <mesh key={z} position={[0.115 * s, -0.135, z]} rotation={[0, 0, rad(28 * s)]} castShadow>
-                <cylinderGeometry args={[0.006, 0.006, 0.17, 12]} />
-                <Finish of="carbon" />
-              </mesh>
-            ))}
-            <mesh position={[0.155 * s, -0.21, -0.04]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <capsuleGeometry args={[0.008, 0.42, 6, 12]} />
+        {[-0.19, 0.15].map((z) => (
+          <group key={z} position={[0, 0, z]}>
+            <mesh geometry={legGeometry} castShadow>
               <Finish of="carbon" />
             </mesh>
+            {[-0.19, 0.19].map((x) => (
+              <mesh key={x} position={[x, -0.234, 0]}>
+                <sphereGeometry args={[0.009, 20, 14]} />
+                <Finish of="plastic" />
+              </mesh>
+            ))}
           </group>
         ))}
         {children}

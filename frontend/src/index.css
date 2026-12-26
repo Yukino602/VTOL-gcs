@@ -431,7 +431,8 @@ button:focus-visible, input:focus-visible {
 .marker--caution .marker__dot, .marker--warning .marker__dot { inset: 8px; }
 .marker--hover, .marker--on, .marker:focus-visible { z-index: 2; }
 .marker--hover .marker__dot, .marker--on .marker__dot, .marker:focus-visible .marker__dot { inset: 7px; }
-.marker--on .marker__dot { box-shadow: 0 0 0 3px rgba(12, 20, 28, 0.6), 0 0 0 6px #f062b4; }
+/* Hollow once picked, so it never covers the part you are looking at */
+.marker--on .marker__dot { inset: 2px; background: transparent; box-shadow: 0 0 0 2px #f062b4, inset 0 0 0 1px rgba(12, 20, 28, 0.6); }
 .marker__name {
   position: absolute;
   left: 50%;
@@ -503,6 +504,13 @@ button:focus-visible, input:focus-visible {
   font: 600 20px 'Barlow Condensed', sans-serif;
 }
 .part-card__readings dd span { margin-left: 3px; font: 500 13px 'Barlow', sans-serif; color: var(--ink-2); }
+
+.part-card__product { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.45; }
+.part-card__product strong { display: block; font-weight: 600; }
+.part-card__spec { display: block; color: var(--ink-2); }
+.tag { display: inline-block; margin: 3px 0; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.tag--bought { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.tag--open { border-style: dashed; }
 
 .stage__tools { left: 16px; bottom: 16px; }
 .stage__status {
