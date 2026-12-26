@@ -119,7 +119,7 @@ export function TiltPanel({ data, isStale }: PanelProps) {
       <div className="tilt">
         <svg viewBox="0 0 220 125" className="tilt__dial" role="img" aria-label={`Front rotors tilted ${fmt(tilt, 0)} degrees from vertical`}>
           <path d={arc(0, 90)} stroke="var(--line)" strokeWidth="10" fill="none" />
-          <path d={arc(15, 75)} stroke="#F0D7E6" strokeWidth="10" fill="none" />
+          <path d={arc(15, 75)} stroke="var(--accent-soft)" strokeWidth="10" fill="none" />
           {t > 0.5 && <path d={arc(0, t)} stroke="var(--accent)" strokeWidth="10" fill="none" />}
           <line x1={CX} y1={CY} x2={nx} y2={ny} stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
           <g transform={`translate(${nx} ${ny}) rotate(${t})`}>
