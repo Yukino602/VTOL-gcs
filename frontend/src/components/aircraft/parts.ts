@@ -1,0 +1,252 @@
+import { AIRCRAFT, PACK_WH } from '../../aircraft'
+import { fmt } from '../../format'
+import type { Telemetry } from '../../types'
+
+export type PartId =
+  | 'front-left'
+  | 'front-right'
+  | 'rear'
+  | 'elevon-left'
+  | 'elevon-right'
+  | 'battery'
+  | 'controller'
+  | 'gps'
+  | 'radio'
+  | 'pitot'
+  | 'camera'
+  | 'payload'
+
+export type Health = 'ok' | 'caution' | 'warning' | 'none'
+export type Vec3 = [number, number, number]
+
+export interface Reading {
+  label: string
+  value: string
+  unit?: string
+}
+
+export interface PartInfo {
+  id: PartId
+  name: string
+  /** What the part does, in one plain sentence */
+  purpose: string
+  /** Sits inside the body, so selecting it makes the body see-through */
+  internal?: boolean
+  /** Marker position on the model, in metres (x right, y up, -z forward) */
+  anchor: Vec3
+  /** Where the camera flies to when the part is selected */
+  view: Vec3
+  /** The MAVLink message the readings come from. null = nothing connected yet */
+  message: string | null
+  read: (d: Telemetry) => Reading[]
+  check: (d: Telemetry) => { health: Health; text: string }
+}
+
+// Servo readings are what the flight controller asks for. They don't prove the part moved.
+const motorPct = (pwm: number | null | undefined) => (pwm ? Math.max(0, ((pwm - 1000) / 1000) * 100) : null)
+const elevonPct = (pwm: number | null | undefined) => (pwm ? ((pwm - 1500) / 500) * 100 : null)
+
+function motor(index: number, tilts: boolean): Pick<PartInfo, 'message' | 'read' | 'check'> {
+  return {
+    message: 'SERVO_OUTPUT_RAW',
+    read: (d) => [
+      { label: 'Output', value: fmt(motorPct(d.servos.motors[index]), 0), unit: '%' },
+      { label: 'Signal', value: fmt(d.servos.motors[index], 0), unit: 'µs' },
+      { label: 'Tilt', value: tilts ? fmt(d.servos.tilt_deg, 0) : 'Fixed', unit: tilts ? '°' : undefined },
+    ],
+    check: (d) => {
+      const pct = motorPct(d.servos.motors[index])
+      if (pct === null) return { health: 'none', text: 'No signal' }
+      if (!d.armed) return { health: 'ok', text: 'Off, motors disarmed' }
+      if (pct > 95) return { health: 'caution', text: 'At full output' }
+      return { health: 'ok', text: pct < 2 ? 'Told to stop' : 'Told to run' }
+    },
+  }
+}
+
+function elevon(index: number): Pick<PartInfo, 'message' | 'read' | 'check'> {
+  return {
+    message: 'SERVO_OUTPUT_RAW',
+    read: (d) => [
+      { label: 'Travel used', value: fmt(elevonPct(d.servos.elevons[index]), 0), unit: '%' },
+      { label: 'Signal', value: fmt(d.servos.elevons[index], 0), unit: 'µs' },
+      { label: 'Roll', value: fmt(d.attitude.roll), unit: '°' },
+    ],
+    check: (d) => {
+      const pct = elevonPct(d.servos.elevons[index])
+      if (pct === null) return { health: 'none', text: 'No signal' }
+      return Math.abs(pct) > 95 ? { health: 'caution', text: 'Told to move to its limit' } : { health: 'ok', text: 'Getting a signal' }
+    },
+  }
+}
+
+export const PARTS: PartInfo[] = [
+  {
+    id: 'front-left',
+    name: 'Front left rotor',
+    purpose: 'Lifts in hover, then tilts forward to pull the aircraft along.',
+    anchor: [-0.42, 0.13, -0.4],
+    view: [-1.05, 0.55, -1.15],
+    ...motor(0, true),
+  },
+  {
+    id: 'front-right',
+    name: 'Front right rotor',
+    purpose: 'Lifts in hover, then tilts forward to pull the aircraft along.',
+    anchor: [0.42, 0.13, -0.4],
+    view: [1.05, 0.55, -1.15],
+    ...motor(1, true),
+  },
+  {
+    id: 'rear',
+    name: 'Rear rotor',
+    purpose: 'Holds the tail up in hover and stops in forward flight.',
+    anchor: [0, 0.16, 0.55],
+    view: [0.75, 0.6, 1.45],
+    ...motor(2, false),
+  },
+  {
+    id: 'elevon-left',
+    name: 'Left elevon',
+    purpose: 'Wing flap that steers roll and pitch in forward flight.',
+    anchor: [-0.52, 0.04, 0.17],
+    view: [-1.0, 0.7, 0.95],
+    ...elevon(0),
+  },
+  {
+    id: 'elevon-right',
+    name: 'Right elevon',
+    purpose: 'Wing flap that steers roll and pitch in forward flight.',
+    anchor: [0.52, 0.04, 0.17],
+    view: [1.0, 0.7, 0.95],
+    ...elevon(1),
+  },
+  {
+    id: 'battery',
+    name: 'Battery',
+    purpose: 'Powers the motors and all the electronics.',
+    internal: true,
+    anchor: [0, 0.06, -0.24],
+    view: [0.8, 0.75, -1.0],
+    message: 'SYS_STATUS',
+    read: (d) => {
+      const { voltage, current, remaining } = d.battery
+      return [
+        { label: 'Charge', value: fmt(remaining, 0), unit: '%' },
+        { label: 'Voltage', value: fmt(voltage), unit: 'V' },
+        { label: 'Current', value: fmt(current), unit: 'A' },
+        { label: 'Used', value: fmt(remaining === null ? null : ((100 - remaining) / 100) * PACK_WH, 0), unit: 'Wh' },
+      ]
+    },
+    check: ({ battery: { remaining: r } }) => {
+      if (r === null) return { health: 'none', text: 'No reading' }
+      if (r < AIRCRAFT.reservePct) return { health: 'warning', text: 'Below landing reserve' }
+      if (r < AIRCRAFT.reservePct + 10) return { health: 'caution', text: 'Getting low' }
+      return { health: 'ok', text: 'Above landing reserve' }
+    },
+  },
+  {
+    id: 'controller',
+    name: 'Flight controller',
+    purpose: 'Runs the firmware that keeps the aircraft stable.',
+    internal: true,
+    anchor: [0, 0.07, 0.02],
+    view: [-0.75, 0.8, -0.65],
+    message: 'ATTITUDE',
+    read: (d) => [
+      { label: 'Mode', value: d.mode ?? '–' },
+      { label: 'Roll', value: fmt(d.attitude.roll), unit: '°' },
+      { label: 'Pitch', value: fmt(d.attitude.pitch), unit: '°' },
+      { label: 'Motors', value: d.armed ? 'Armed' : 'Disarmed' },
+    ],
+    check: () => ({ health: 'ok', text: 'Responding' }),
+  },
+  {
+    id: 'gps',
+    name: 'GPS',
+    purpose: 'Finds the aircraft on the map and guides it home.',
+    anchor: [0, 0.13, 0.2],
+    view: [0.6, 0.8, 0.95],
+    message: 'GLOBAL_POSITION_INT',
+    read: (d) => [
+      { label: 'Latitude', value: fmt(d.position.lat, 5), unit: '°' },
+      { label: 'Longitude', value: fmt(d.position.lon, 5), unit: '°' },
+      { label: 'Height', value: fmt(d.position.relative_alt), unit: 'm' },
+      { label: 'Ground speed', value: fmt(d.hud.groundspeed), unit: 'm/s' },
+    ],
+    check: ({ position: p }) =>
+      p.lat === null || (p.lat === 0 && p.lon === 0)
+        ? { health: 'caution', text: 'No position fix' }
+        : { health: 'ok', text: 'Position known' },
+  },
+  {
+    id: 'radio',
+    name: 'Telemetry radio',
+    purpose: 'Sends this data to the ground and brings commands back.',
+    internal: true,
+    anchor: [0, -0.02, 0.33],
+    view: [-0.8, 0.35, 1.05],
+    message: 'RADIO_STATUS',
+    read: (d) => [
+      { label: 'Signal here', value: fmt(d.radio.rssi, 0) },
+      { label: 'Signal at aircraft', value: fmt(d.radio.remrssi, 0) },
+      { label: 'Noise', value: fmt(d.radio.noise, 0) },
+      { label: 'Receive errors', value: fmt(d.radio.rxerrors, 0) },
+    ],
+    check: ({ radio: { rssi } }) => {
+      if (rssi === null) return { health: 'none', text: 'No reading' }
+      return rssi < 60 ? { health: 'caution', text: 'Weak signal' } : { health: 'ok', text: 'Good signal' }
+    },
+  },
+  {
+    id: 'pitot',
+    name: 'Airspeed sensor',
+    purpose: 'Measures speed through the air, which keeps the wing flying.',
+    anchor: [0, 0.0, -0.74],
+    view: [0.6, 0.25, -1.45],
+    message: 'VFR_HUD',
+    read: (d) => [
+      { label: 'Airspeed', value: fmt(d.hud.airspeed), unit: 'm/s' },
+      { label: 'Cruise target', value: fmt(AIRCRAFT.cruiseSpeed, 0), unit: 'm/s' },
+      { label: 'Climb', value: fmt(d.hud.climb), unit: 'm/s' },
+    ],
+    check: (d) => (d.hud.airspeed === null ? { health: 'none', text: 'No reading' } : { health: 'ok', text: 'Reading' }),
+  },
+  {
+    id: 'camera',
+    name: 'Gimbal camera',
+    purpose: 'Will stream video through the Raspberry Pi over WiFi.',
+    anchor: [0, -0.13, -0.47],
+    view: [-0.65, -0.05, -1.25],
+    message: null,
+    read: () => [],
+    check: () => ({ health: 'none', text: 'Not connected yet' }),
+  },
+  {
+    id: 'payload',
+    name: 'Payload sensors',
+    purpose: 'Measures the air and the distance to the ground.',
+    anchor: [0, -0.12, -0.08],
+    view: [0.35, -0.12, 1.15],
+    message: 'NAMED_VALUE_FLOAT',
+    read: (d) => [
+      { label: 'Temperature', value: fmt(d.payload.temp_c), unit: '°C' },
+      { label: 'Humidity', value: fmt(d.payload.humidity, 0), unit: '%' },
+      { label: 'Rangefinder', value: fmt(d.payload.lidar_m), unit: 'm' },
+    ],
+    check: (d) =>
+      Object.keys(d.payload).length === 0 ? { health: 'none', text: 'No readings yet' } : { health: 'ok', text: 'Sending' },
+  },
+]
+
+/** Health of one part, taking a lost link and old data into account. */
+export function partHealth(
+  part: PartInfo,
+  data: Telemetry | null,
+  isStale: (m: string) => boolean,
+): { health: Health; text: string; live: boolean } {
+  if (part.message === null) return { ...part.check(data as Telemetry), live: false }
+  if (!data || data.ages[part.message] === undefined) return { health: 'none', text: 'No data yet', live: false }
+  if (isStale(part.message)) return { health: 'caution', text: 'Stopped updating', live: false }
+  return { ...part.check(data), live: true }
+}

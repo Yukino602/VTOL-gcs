@@ -1,6 +1,7 @@
 import { AIRCRAFT } from '../aircraft'
 import { fmtDuration } from '../format'
 import type { CommandName, Telemetry } from '../types'
+import type { Theme } from '../useTheme'
 import { HoldButton } from './HoldButton'
 
 interface HeaderProps {
@@ -8,6 +9,8 @@ interface HeaderProps {
   socketOpen: boolean
   armedAt: number | null
   sendCommand: (name: CommandName) => void
+  theme: Theme
+  onToggleTheme: () => void
 }
 
 /** 0–4 bars from a SiK RSSI value (0–255). */
@@ -30,7 +33,7 @@ function Signal({ label, bars, tone }: { label: string; bars: number; tone: 'ok'
   )
 }
 
-export function Header({ data, socketOpen, armedAt, sendCommand }: HeaderProps) {
+export function Header({ data, socketOpen, armedAt, sendCommand, theme, onToggleTheme }: HeaderProps) {
   const linkUp = socketOpen && !!data?.link.connected
   const armed = !!data?.armed
   const bars = linkUp ? rssiBars(data?.radio.rssi) : 0
@@ -63,6 +66,9 @@ export function Header({ data, socketOpen, armedAt, sendCommand }: HeaderProps) 
       <div className="header__signals">
         <Signal label={linkUp ? 'Telemetry' : 'No telemetry'} bars={bars} tone={!linkUp ? 'off' : bars <= 1 ? 'caution' : 'ok'} />
         <Signal label="No video yet" bars={0} tone="off" />
+        <button type="button" className="btn btn--quiet" onClick={onToggleTheme}>
+          {theme === 'night' ? 'Day view' : 'Night view'}
+        </button>
       </div>
 
       <div className="header__actions">

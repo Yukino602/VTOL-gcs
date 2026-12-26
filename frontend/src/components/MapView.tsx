@@ -37,10 +37,10 @@ export function MapView({ samples, north, east, heading, compact = false }: MapV
       role="img"
       aria-label={`Map: ${distance === null ? 'no position' : `${Math.round(distance)} metres from home`}`}
     >
-      <rect width={W} height={H} fill="#EEF2F4" />
+      <rect width={W} height={H} fill="var(--map-bg)" />
       {rings.map((r) => (
         <g key={r}>
-          <circle cx={W / 2} cy={H / 2} r={r * scale} fill="none" stroke="#D5DEE5" strokeWidth="2" />
+          <circle cx={W / 2} cy={H / 2} r={r * scale} fill="none" stroke="var(--map-ring)" strokeWidth="2" />
           {!compact && (
             <text x={W / 2 + 8} y={H / 2 - r * scale - 8} className="map__ring-label">
               {r} m
@@ -53,7 +53,7 @@ export function MapView({ samples, north, east, heading, compact = false }: MapV
         cy={H / 2}
         r={AIRCRAFT.geofenceM * scale}
         fill="none"
-        stroke="#9A5B00"
+        stroke="var(--caution-strong)"
         strokeWidth={compact ? 6 : 3}
         strokeDasharray="14 10"
       />
@@ -66,7 +66,7 @@ export function MapView({ samples, north, east, heading, compact = false }: MapV
           strokeLinejoin="round"
         />
       )}
-      <rect x={W / 2 - 22} y={H / 2 - 22} width="44" height="44" rx="10" fill="#142230" />
+      <rect x={W / 2 - 22} y={H / 2 - 22} width="44" height="44" rx="10" fill="var(--ink)" />
       <text x={W / 2} y={H / 2 + 9} textAnchor="middle" className="map__home">
         H
       </text>

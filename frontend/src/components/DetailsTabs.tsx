@@ -22,10 +22,10 @@ function phaseOf(mode: string | null, power: number | null): Phase {
 }
 
 const PHASE_FILL: Record<Phase, string> = {
-  Hover: '#F1F4F7',
-  Transition: '#F7E6F0',
-  Cruise: '#E9EEF2',
-  Ground: '#FFFFFF',
+  Hover: 'var(--phase-hover)',
+  Transition: 'var(--accent-soft)',
+  Cruise: 'var(--phase-cruise)',
+  Ground: 'var(--surface)',
 }
 
 function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples: Sample[]; windowS: number }) {
@@ -58,7 +58,7 @@ function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples:
   return (
     <div className="power">
       <svg viewBox={`0 0 ${W} 150`} className="power__chart" role="img" aria-label="Power draw over the last five minutes by flight phase">
-        <rect x="0" y={top} width={W} height={bottom - top} fill="#FAFBFC" />
+        <rect x="0" y={top} width={W} height={bottom - top} fill="var(--phase-ground)" />
         {bands.map((b, i) => (
           <g key={i}>
             <rect x={b.x0} y={top} width={Math.max(1, b.x1 - b.x0)} height={bottom - top} fill={PHASE_FILL[b.phase]} />
