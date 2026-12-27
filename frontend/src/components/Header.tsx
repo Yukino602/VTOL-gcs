@@ -1,13 +1,12 @@
 import { AIRCRAFT } from '../aircraft'
-import { fmtDuration } from '../format'
+import { fmtDuration, radioSignal } from '../format'
 import type { CommandName, Telemetry } from '../types'
 import type { Theme } from '../useTheme'
-import { HoldButton } from './HoldButton'
+import { ButtonLabel, HoldButton } from './HoldButton'
 
 interface HeaderProps {
   data: Telemetry | null
-  socketOpen: boolean
-  armedAt: number | null
+  online: boolean
   sendCommand: (name: CommandName) => void
   theme: Theme
   onToggleTheme: () => void
@@ -33,14 +32,26 @@ function Signal({ label, bars, tone }: { label: string; bars: number; tone: 'ok'
   )
 }
 
-export function Header({ data, socketOpen, armedAt, sendCommand, theme, onToggleTheme }: HeaderProps) {
-  const linkUp = socketOpen && !!data?.link.connected
+const STATUS_TEXT = { sending: 'Sending…', accepted: 'Accepted', denied: 'Denied', no_reply: 'No reply', failed: 'Not sent' }
+const STATUS_SHOWN_S = 5
+
+export function Header({ data, online, sendCommand, theme, onToggleTheme }: HeaderProps) {
+  const linkUp = online && !!data?.link.connected
   const armed = !!data?.armed
-  const bars = linkUp ? rssiBars(data?.radio.rssi) : 0
+  // No signal reading at all is normal on a USB cable, so it is not a warning
+  const rssi = linkUp ? radioSignal(data) : null
+  const weak = rssi !== null && rssi < AIRCRAFT.weakRssi
+
+  /** What happened to the last press of this button, shown on the button itself */
+  const status = (name: CommandName) => {
+    const c = data?.command
+    if (!online || !data || !c || c.name !== name) return null
+    return c.status === 'sending' || data.time - c.time < STATUS_SHOWN_S ? STATUS_TEXT[c.status] : null
+  }
 
   let sub = 'Backend offline'
-  if (socketOpen && !linkUp) sub = 'No telemetry'
-  else if (linkUp) sub = armed && data && armedAt ? `Armed, flying ${fmtDuration(data.time - armedAt)}` : armed ? 'Armed' : 'Disarmed, on the ground'
+  if (online && !linkUp) sub = 'No telemetry'
+  else if (linkUp) sub = !armed ? 'Disarmed' : data?.armed_at ? `Armed for ${fmtDuration(data.time - data.armed_at)}` : 'Armed'
 
   return (
     <header className="header panel">
@@ -60,11 +71,11 @@ export function Header({ data, socketOpen, armedAt, sendCommand, theme, onToggle
 
       <div className="header__mode">
         <span className="muted small">Mode</span>
-        <span className="mode-pill">{data?.mode ?? '–'}</span>
+        <span className={`mode-pill ${linkUp ? '' : 'is-stale'}`}>{data?.mode ?? '–'}</span>
       </div>
 
       <div className="header__signals">
-        <Signal label={linkUp ? 'Telemetry' : 'No telemetry'} bars={bars} tone={!linkUp ? 'off' : bars <= 1 ? 'caution' : 'ok'} />
+        <Signal label={linkUp ? 'Telemetry' : 'No telemetry'} bars={rssiBars(rssi)} tone={!linkUp ? 'off' : weak ? 'caution' : 'ok'} />
         <Signal label="No video yet" bars={0} tone="off" />
         <button type="button" className="btn btn--quiet" onClick={onToggleTheme}>
           {theme === 'night' ? 'Day view' : 'Night view'}
@@ -75,15 +86,15 @@ export function Header({ data, socketOpen, armedAt, sendCommand, theme, onToggle
         {armed ? (
           <>
             <button type="button" className="btn btn--primary" disabled={!linkUp} onClick={() => sendCommand('rtl')}>
-              Return home
+              <ButtonLabel text="Return home" status={status('rtl')} />
             </button>
             <button type="button" className="btn" disabled={!linkUp} onClick={() => sendCommand('land')}>
-              Land here
+              <ButtonLabel text="Land here" status={status('land')} />
             </button>
-            <HoldButton label="Hold to disarm" variant="danger" disabled={!linkUp} onConfirm={() => sendCommand('disarm')} />
+            <HoldButton label="Hold to disarm" variant="danger" disabled={!linkUp} status={status('disarm')} onConfirm={() => sendCommand('disarm')} />
           </>
         ) : (
-          <HoldButton label="Hold to arm" disabled={!linkUp} onConfirm={() => sendCommand('arm')} />
+          <HoldButton label="Hold to arm" disabled={!linkUp} status={status('arm')} onConfirm={() => sendCommand('arm')} />
         )}
       </div>
     </header>

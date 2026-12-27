@@ -6,6 +6,7 @@ A background thread does the blocking radio reads. The web server only ever call
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import threading
@@ -42,12 +43,21 @@ STREAM_RATES_HZ = {
 }
 STREAM_REQUEST_EVERY_S = 5.0  # re-ask until data flows (radio may link up after we start)
 
+COMMAND_TRIES = 3  # a radio drops packets, so repeat a command until the aircraft replies
+COMMAND_REPLY_WAIT_S = 1.0  # per try
+COMMAND_MAX_AGE_S = 4.0  # never send an old command, for example when a broken link comes back
+LATE_REPLY_S = 15.0
+MISSED_ARMING_AFTER_S = 5.0  # after a longer gap we can't tell when or where the aircraft armed
+
 COMMANDS = {
     "arm": (mav_enums.MAV_CMD_COMPONENT_ARM_DISARM, [1, 0]),
     "disarm": (mav_enums.MAV_CMD_COMPONENT_ARM_DISARM, [0, 0]),
     "force_disarm": (mav_enums.MAV_CMD_COMPONENT_ARM_DISARM, [0, FORCE_DISARM_MAGIC]),
     "land": (mav_enums.MAV_CMD_NAV_LAND, []),
     "rtl": (mav_enums.MAV_CMD_NAV_RETURN_TO_LAUNCH, []),
+}
+COMMAND_LABELS = {
+    "arm": "Arm", "disarm": "Disarm", "force_disarm": "Force disarm", "land": "Land here", "rtl": "Return home",
 }
 
 SEVERITY_LEVEL = {  # MAV_SEVERITY -> what the UI colours by
@@ -62,6 +72,42 @@ def pwm_to_tilt_deg(pwm: int) -> float | None:
     return max(0.0, min(90.0, (pwm - 1000) / 1000 * 90))
 
 
+def num(value: float, digits: int) -> float | None:
+    """Rounded, or None for NaN and infinity (a failed sensor). JSON can't carry those."""
+    return round(value, digits) if math.isfinite(value) else None
+
+
+def text_of(raw: str | bytes) -> str:
+    return (raw if isinstance(raw, str) else raw.decode(errors="replace")).rstrip("\x00")
+
+
+class FlightLog:
+    """The .tlog file. If the disk fails, recording stops but telemetry carries on."""
+
+    def __init__(self, path, on_error) -> None:
+        self._file = open(path, "wb")  # noqa: SIM115 - open for the whole flight
+        self._on_error = on_error
+
+    def write(self, data: bytes) -> None:
+        if self._file is None:
+            return
+        try:
+            self._file.write(data)
+        except OSError as exc:
+            self.close()
+            self._on_error(exc)
+
+    def close(self) -> None:
+        file, self._file = self._file, None
+        if file is not None:
+            with contextlib.suppress(OSError):
+                file.close()
+
+
+def _raise_closed() -> None:
+    raise ConnectionError("the other side closed the connection")
+
+
 class MavlinkLink:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -73,20 +119,27 @@ class MavlinkLink:
 
         self._state: dict = {
             "armed": False,
+            "armed_at": None,  # unix time, None when we did not see it happen
+            "home": None,  # {"lat", "lon", "from_takeoff"}
             "mode": None,
             "attitude": {"roll": None, "pitch": None, "yaw": None},
-            "hud": {"airspeed": None, "groundspeed": None, "alt": None,
+            "hud": {"airspeed": None, "groundspeed": None,
                     "climb": None, "heading": None, "throttle": None},
             "position": {"lat": None, "lon": None, "relative_alt": None},
             "battery": {"voltage": None, "current": None, "remaining": None},
-            "servos": {"motors": [None, None, None], "tilt_deg": None, "elevons": [None, None]},
+            "servos": {"motors": [None, None, None], "tilt_deg": [None, None], "elevons": [None, None]},
             "radio": {"rssi": None, "remrssi": None, "noise": None, "rxerrors": None},
             "payload": {},
+            "command": None,  # last command: {"name", "status", "time"}
         }
         self._last_seen: dict[str, float] = {}
         self._messages: deque[dict] = deque(maxlen=50)
         # arm/disarm/force_disarm share one MAVLink command id, so remember which name was sent
         self._last_sent_name: dict[int, str] = {}
+        self._pending: dict | None = None  # command still waiting for its COMMAND_ACK
+        self._streams_logged = False
+        self._heard_at: float | None = None  # last message of any kind from our aircraft
+        self._strangers: set[tuple[int, int]] = set()
 
     # --- lifecycle ------------------------------------------------------
     def start(self) -> None:
@@ -98,6 +151,8 @@ class MavlinkLink:
         if self._thread:
             self._thread.join(timeout=2)
         if self._conn:
+            if self._conn.logfile:
+                self._conn.logfile.close()
             self._conn.close()
 
     # --- public API -------------------------------------------------------
@@ -105,13 +160,14 @@ class MavlinkLink:
         now = time.monotonic()
         with self._lock:
             ages = {name: round(now - seen, 2) for name, seen in self._last_seen.items()}
-            hb_age = ages.get("HEARTBEAT")
+            silent_for = (round(now - self._heard_at, 2)
+                          if self._heard_at is not None and "HEARTBEAT" in ages else None)
             return {
                 "time": time.time(),
                 "link": {
                     "connection": config.CONNECTION,
-                    "connected": hb_age is not None and hb_age < config.LINK_LOST_AFTER_S,
-                    "heartbeat_age": hb_age,
+                    "connected": silent_for is not None and silent_for < config.LINK_LOST_AFTER_S,
+                    "silent_for": silent_for,
                     "stale_after": config.STALE_AFTER_S,
                     "recording": self.recording_path,
                 },
@@ -125,17 +181,46 @@ class MavlinkLink:
         if name not in COMMANDS:
             self._add_message("warning", f"Unknown command: {name}")
             return False
+        label = COMMAND_LABELS[name]
         if self._conn is None:
-            self._add_message("warning", "No link: command not sent")
+            self._set_command(name, "failed")
+            self._add_message("warning", f"{label}: not sent, no link")
             return False
         command, params = COMMANDS[name]
-        params = (params + [0] * 7)[:7]
-        self._last_sent_name[command] = name
+        with self._lock:
+            self._last_sent_name[command] = name
+            # A newer command replaces an older one, so an old "arm" is never repeated after "disarm".
+            # The reader thread sends it, so a slow radio never blocks the web server.
+            self._pending = {"name": name, "command": command, "params": (params + [0] * 7)[:7],
+                             "tries": 0, "next_try": 0.0, "give_up_at": time.monotonic() + COMMAND_MAX_AGE_S}
+        self._set_command(name, "sending")
+        self._add_message("info", f"Sent: {label}")
+        return True
+
+    def _set_command(self, name: str, status: str) -> None:
+        with self._lock:
+            self._state["command"] = {"name": name, "status": status, "time": time.time()}
+
+    def _work_on_command(self, now: float) -> None:
+        """Send the waiting command, repeat it if there is no reply, then give up and say so."""
+        with self._lock:
+            p = self._pending
+            if p is None or (now < p["next_try"] and now < p["give_up_at"]):
+                return
+            gave_up = p["tries"] >= COMMAND_TRIES or now >= p["give_up_at"]
+            if gave_up:
+                self._pending = None
+            else:
+                p["tries"] += 1
+                p["next_try"] = now + COMMAND_REPLY_WAIT_S
+        if gave_up:
+            self._set_command(p["name"], "no_reply" if p["tries"] else "failed")
+            reason = "no reply from the aircraft" if p["tries"] else "not sent, the link was down"
+            self._add_message("warning", f"{COMMAND_LABELS[p['name']]}: {reason}")
+            return
         with self._send_lock:
             self._conn.mav.command_long_send(
-                config.TARGET_SYSTEM, config.TARGET_COMPONENT, command, 0, *params)
-        self._add_message("info", f"Sent: {name}")
-        return True
+                config.TARGET_SYSTEM, config.TARGET_COMPONENT, p["command"], p["tries"] - 1, *p["params"])
 
     # --- background thread ---------------------------------------------
     def _run(self) -> None:
@@ -145,24 +230,50 @@ class MavlinkLink:
                 self._read_loop()
             except Exception as exc:  # serial unplugged, port busy, ...
                 self._add_message("warning", f"Link error: {exc}. Retrying in 2 s")
-                self._conn = None
+                conn, self._conn = self._conn, None
+                self.recording_path = None
+                if conn is not None:
+                    if conn.logfile:
+                        conn.logfile.close()
+                    with contextlib.suppress(Exception):
+                        conn.close()  # or Windows keeps the COM port locked and we can't reopen it
+                self._drop_pending()
                 self._stop.wait(2)
 
+    def _drop_pending(self) -> None:
+        with self._lock:
+            p, self._pending = self._pending, None
+        if p:
+            self._set_command(p["name"], "failed")
+            self._add_message("warning", f"{COMMAND_LABELS[p['name']]}: link broke before a reply")
+
     def _connect(self) -> None:
-        self._conn = mavutil.mavlink_connection(
-            config.CONNECTION, baud=config.BAUD, autoreconnect=True,
+        # We reconnect ourselves in _run. pymavlink would do it silently and block this thread meanwhile.
+        conn = mavutil.mavlink_connection(
+            config.CONNECTION, baud=config.BAUD, autoreconnect=False,
             source_system=config.GCS_SYSTEM_ID, source_component=config.GCS_COMPONENT_ID)
-        config.RECORD_DIR.mkdir(parents=True, exist_ok=True)
-        path = config.RECORD_DIR / f"flight_{datetime.now():%Y%m%d_%H%M%S}.tlog"
-        self._conn.setup_logfile(str(path))
-        self.recording_path = path.name
+        if isinstance(conn, mavutil.mavtcp):
+            conn.handle_eof = _raise_closed  # otherwise a closed connection just looks quiet
+        try:
+            config.RECORD_DIR.mkdir(parents=True, exist_ok=True)
+            path = config.RECORD_DIR / f"flight_{datetime.now():%Y%m%d_%H%M%S}.tlog"
+            conn.logfile = FlightLog(path, self._recording_failed)
+            self.recording_path = path.name
+        except OSError as exc:
+            self._recording_failed(exc)
+        self._conn = conn
         self._add_message("info", f"Listening on {config.CONNECTION}")
+
+    def _recording_failed(self, exc: OSError) -> None:
+        self.recording_path = None
+        self._add_message("warning", f"Not recording: {exc}")
 
     def _read_loop(self) -> None:
         last_gcs_heartbeat = 0.0
         last_stream_request = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
+            self._work_on_command(now)
             if now - last_stream_request >= STREAM_REQUEST_EVERY_S and self._needs_streams(now):
                 last_stream_request = now
                 self._request_streams()
@@ -172,7 +283,7 @@ class MavlinkLink:
                     self._conn.mav.heartbeat_send(
                         mav_enums.MAV_TYPE_GCS, mav_enums.MAV_AUTOPILOT_INVALID, 0, 0, 0)
 
-            msg = self._conn.recv_match(blocking=True, timeout=0.2)
+            msg = self._conn.recv_match(blocking=True, timeout=0.05)
             if msg is None or msg.get_type() == "BAD_DATA":
                 continue
             if msg.get_srcSystem() == config.GCS_SYSTEM_ID:
@@ -195,47 +306,61 @@ class MavlinkLink:
                     config.TARGET_SYSTEM, config.TARGET_COMPONENT,
                     mav_enums.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                     msg_id, int(1e6 / hz), 0, 0, 0, 0, 0)
-        self._add_message("info", "Requested telemetry streams from the flight controller")
+        if not self._streams_logged:  # asked again every few seconds, but say it once
+            self._streams_logged = True
+            self._add_message("info", "Requested telemetry streams from the flight controller")
 
     # --- message decoding ------------------------------------------------
     def _handle(self, msg) -> None:
         kind = msg.get_type()
         s = self._state
+        sender = (msg.get_srcSystem(), msg.get_srcComponent())
+        ours = sender == (config.TARGET_SYSTEM, config.TARGET_COMPONENT)
+        if not ours and kind != "RADIO_STATUS":  # that one comes from the SiK radio itself
+            self._ignore(sender)
+            return
+        now = time.monotonic()
         with self._lock:
-            self._last_seen[kind] = time.monotonic()
+            last_heartbeat = self._last_seen.get("HEARTBEAT", -math.inf)
+            self._last_seen[kind] = now
+            if ours:
+                self._heard_at = now
 
             if kind == "HEARTBEAT":
-                if msg.type == mav_enums.MAV_TYPE_GCS:
-                    return
-                s["armed"] = bool(msg.base_mode & mav_enums.MAV_MODE_FLAG_SAFETY_ARMED)
+                self._set_armed(bool(msg.base_mode & mav_enums.MAV_MODE_FLAG_SAFETY_ARMED),
+                                missed=now - last_heartbeat > MISSED_ARMING_AFTER_S)
                 if msg.autopilot == mav_enums.MAV_AUTOPILOT_ARDUPILOTMEGA:
                     s["mode"] = mavutil.mode_string_v10(msg)  # e.g. STABILIZE, QHOVER
                 else:  # our own firmware
                     s["mode"] = MODE_NAMES.get(msg.custom_mode, f"Unknown ({msg.custom_mode})")
 
             elif kind == "ATTITUDE":
+                self._streams_logged = False
                 s["attitude"] = {
-                    "roll": round(math.degrees(msg.roll), 1),
-                    "pitch": round(math.degrees(msg.pitch), 1),
-                    "yaw": round(math.degrees(msg.yaw) % 360, 1),
+                    "roll": num(math.degrees(msg.roll), 1),
+                    "pitch": num(math.degrees(msg.pitch), 1),
+                    "yaw": num(math.degrees(msg.yaw) % 360, 1),
                 }
 
             elif kind == "VFR_HUD":
+                # No height here: VFR_HUD.alt is above sea level. We show relative_alt, above take-off.
                 s["hud"] = {
-                    "airspeed": round(msg.airspeed, 1),
-                    "groundspeed": round(msg.groundspeed, 1),
-                    "alt": round(msg.alt, 1),
-                    "climb": round(msg.climb, 1),
+                    "airspeed": num(msg.airspeed, 1),
+                    "groundspeed": num(msg.groundspeed, 1),
+                    "climb": num(msg.climb, 1),
                     "heading": msg.heading,
                     "throttle": msg.throttle,
                 }
 
             elif kind == "GLOBAL_POSITION_INT":
+                fix = msg.lat != 0 or msg.lon != 0  # 0,0 is what a GPS sends before it has a fix
                 s["position"] = {
-                    "lat": msg.lat / 1e7,
-                    "lon": msg.lon / 1e7,
+                    "lat": msg.lat / 1e7 if fix else None,
+                    "lon": msg.lon / 1e7 if fix else None,
                     "relative_alt": round(msg.relative_alt / 1000, 1),
                 }
+                if fix and s["home"] is None:
+                    s["home"] = {"lat": msg.lat / 1e7, "lon": msg.lon / 1e7, "from_takeoff": False}
 
             elif kind == "SYS_STATUS":
                 s["battery"] = {
@@ -247,28 +372,96 @@ class MavlinkLink:
             elif kind == "SERVO_OUTPUT_RAW":
                 s["servos"] = {
                     "motors": [msg.servo1_raw, msg.servo2_raw, msg.servo3_raw],
-                    "tilt_deg": pwm_to_tilt_deg(msg.servo4_raw),
+                    "tilt_deg": [pwm_to_tilt_deg(msg.servo4_raw), pwm_to_tilt_deg(msg.servo5_raw)],
                     "elevons": [msg.servo6_raw, msg.servo7_raw],
                 }
 
             elif kind == "RADIO_STATUS":
-                s["radio"] = {"rssi": msg.rssi, "remrssi": msg.remrssi,
-                              "noise": msg.noise, "rxerrors": msg.rxerrors}
+                known = {key: None if (v := getattr(msg, key)) == 255 else v for key in ("rssi", "remrssi", "noise")}
+                s["radio"] = {**known, "rxerrors": msg.rxerrors}
 
             elif kind == "NAMED_VALUE_FLOAT":
-                name = msg.name.rstrip("\x00") if isinstance(msg.name, str) else msg.name.decode().rstrip("\x00")
-                s["payload"][name] = round(msg.value, 2)
+                name = text_of(msg.name)
+                s["payload"][name] = num(msg.value, 2)
                 self._last_seen[f"payload.{name}"] = time.monotonic()
 
         # These add to the message feed (outside the state lock to keep it simple)
         if kind == "STATUSTEXT":
-            text = msg.text.rstrip("\x00") if isinstance(msg.text, str) else msg.text.decode().rstrip("\x00")
-            self._add_message(SEVERITY_LEVEL.get(msg.severity, "info"), text)
+            self._add_message(SEVERITY_LEVEL.get(msg.severity, "info"), text_of(msg.text))
         elif kind == "COMMAND_ACK":
-            label = self._last_sent_name.get(msg.command, str(msg.command))
-            accepted = msg.result == mav_enums.MAV_RESULT_ACCEPTED
-            result = mav_enums.enums["MAV_RESULT"][msg.result].name.replace("MAV_RESULT_", "").lower()
-            self._add_message("info" if accepted else "caution", f"{label}: {result}")
+            self._handle_ack(msg)
+        elif kind == "HEARTBEAT":
+            self._check_armed_as_asked()
+
+    def _ignore(self, sender: tuple[int, int]) -> None:
+        """Another aircraft, ground station or computer on the same link must not mix into our readings."""
+        if sender not in self._strangers and len(self._strangers) < 20:
+            self._strangers.add(sender)
+            self._add_message("info", f"Ignoring messages from system {sender[0]}, component {sender[1]}. "
+                                      f"Our aircraft is {config.TARGET_SYSTEM}, {config.TARGET_COMPONENT}")
+
+    def _handle_ack(self, msg) -> None:
+        if msg.command == mav_enums.MAV_CMD_SET_MESSAGE_INTERVAL:
+            return  # our own stream requests. Firmware that ignores them is fine, so don't alarm anyone
+        accepted = msg.result == mav_enums.MAV_RESULT_ACCEPTED
+        name = self._last_sent_name.get(msg.command)
+        if name is None:
+            self._add_message("info" if accepted else "caution", f"Command {msg.command}: {self._result(msg)}")
+            return
+        with self._lock:
+            p = self._pending if self._pending and self._pending["command"] == msg.command else None
+            if p and p["tries"] == 0:
+                return  # we haven't sent this one yet, so it answers an earlier command
+            if p and msg.result == mav_enums.MAV_RESULT_IN_PROGRESS:
+                # It heard us. Stop repeating and allow more time for the final reply
+                p.update(tries=COMMAND_TRIES, next_try=time.monotonic() + 5, give_up_at=time.monotonic() + 5)
+                return
+            if accepted and msg.command == mav_enums.MAV_CMD_COMPONENT_ARM_DISARM:
+                return  # arm and disarm share one id, so only the heartbeat proves which one was done
+        self._finish_command(name, accepted, self._result(msg))
+
+    @staticmethod
+    def _result(msg) -> str:
+        entry = mav_enums.enums["MAV_RESULT"].get(msg.result)
+        return entry.name.replace("MAV_RESULT_", "").lower().replace("_", " ") if entry else f"result {msg.result}"
+
+    def _check_armed_as_asked(self) -> None:
+        name = self._last_sent_name.get(mav_enums.MAV_CMD_COMPONENT_ARM_DISARM)
+        with self._lock:
+            sent = self._pending is None or self._pending["tries"] > 0
+            done = name is not None and sent and self._state["armed"] == (name == "arm")
+        if done:
+            self._finish_command(name, True, "accepted")
+
+    def _finish_command(self, name: str, accepted: bool, result: str) -> None:
+        """Record the outcome once. A reply that comes after we gave up still counts."""
+        with self._lock:
+            last = self._state["command"]
+            if not last or last["name"] != name or last["status"] not in ("sending", "no_reply"):
+                return  # second reply to a command we repeated
+            if time.time() - last["time"] > LATE_REPLY_S:
+                return  # too old to belong to it, for example disarming by itself after landing
+            self._pending = None
+            self._state["command"] = {"name": name, "status": "accepted" if accepted else "denied", "time": time.time()}
+        self._add_message("info" if accepted else "caution", f"{COMMAND_LABELS[name]}: {result}")
+
+    def _set_armed(self, armed: bool, missed: bool) -> None:
+        """Called with the lock held. Arming marks the take-off point and starts the flight timer."""
+        s = self._state
+        if armed and not s["armed"]:
+            if missed:  # armed while we weren't listening, so it may be anywhere by now
+                s["armed_at"] = None
+                if s["home"]:
+                    s["home"] = {**s["home"], "from_takeoff": False}
+            else:
+                pos = s["position"]
+                fresh = time.monotonic() - self._last_seen.get("GLOBAL_POSITION_INT", -math.inf) < config.STALE_AFTER_S
+                s["armed_at"] = time.time()
+                s["home"] = ({"lat": pos["lat"], "lon": pos["lon"], "from_takeoff": True}
+                             if fresh and pos["lat"] is not None else None)
+        elif not armed:
+            s["armed_at"] = None
+        s["armed"] = armed
 
     def _add_message(self, level: str, text: str) -> None:
         with self._lock:

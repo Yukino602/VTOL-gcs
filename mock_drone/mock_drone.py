@@ -40,6 +40,7 @@ MODE_NAMES = {
     MODE_RTL: "Return home",
 }
 FORCE_DISARM_MAGIC = 21196  # same convention as ArduPilot/PX4
+GCS_SYSTEM_ID = 255
 
 # --- Made-up but plausible aircraft numbers -------------------------------
 CRUISE_SPEED = 16.0       # m/s
@@ -58,6 +59,7 @@ class MockDrone:
         self.home_lat, self.home_lon = home
         self.lat, self.lon = home
         self.auto_arm = auto_arm
+        self.gcs_since: float | None = None  # when a ground station first said hello
         self.fault = fault
 
         self.armed = False
@@ -108,7 +110,7 @@ class MockDrone:
     # ------------------------------------------------------------------
     def update(self, dt: float, t: float) -> None:
         if not self.armed:
-            if self.auto_arm and t > 3.0 and self.battery > 0.05:
+            if self.auto_arm and self.gcs_since is not None and t - self.gcs_since > 3.0 and self.battery > 0.05:
                 self.auto_arm = False
                 self.arm()
             self.current = 0.5
@@ -245,11 +247,13 @@ class MockDrone:
 
 
 # ----------------------------------------------------------------------
-def handle_commands(conn, drone: MockDrone) -> None:
+def handle_commands(conn, drone: MockDrone, lost: bool) -> None:
     while True:
         msg = conn.recv_match(type="COMMAND_LONG", blocking=False)
         if msg is None:
             return
+        if lost:
+            continue  # the radio link is down, so the command never arrives
         cmd = msg.command
         ok = True
         if cmd == mav_enums.MAV_CMD_COMPONENT_ARM_DISARM:
@@ -308,7 +312,7 @@ def send_telemetry(conn, drone: MockDrone, t: float, due) -> None:
 
     if due("servo", 5.0):
         pwm = drone.servo_pwm()
-        mav.servo_output_raw_send(int(t * 1e6), 0, *pwm)
+        mav.servo_output_raw_send(int(t * 1e6) & 0xFFFFFFFF, 0, *pwm)  # 32-bit field, wraps every 71 min
 
     if due("radio", 1.0):
         rssi = random.randint(150, 200)
@@ -357,10 +361,12 @@ def main() -> None:
                     return True
                 return False
 
-            handle_commands(conn, drone)
+            silent = args.fault == "link_drop" and (t % 40.0) > 32.0
+            handle_commands(conn, drone, lost=silent)
+            if drone.gcs_since is None and GCS_SYSTEM_ID in conn.sysid_state:
+                drone.gcs_since = t
             drone.update(dt, t)
 
-            silent = args.fault == "link_drop" and (t % 40.0) > 32.0
             if not silent:
                 send_telemetry(conn, drone, t, due)
 

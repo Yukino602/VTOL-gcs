@@ -1,5 +1,5 @@
 import { AIRCRAFT, PACK_WH } from '../aircraft'
-import { fmt } from '../format'
+import { fmt, outputPct, radioSignal } from '../format'
 import type { Telemetry } from '../types'
 import { Stat } from './Stat'
 
@@ -13,19 +13,23 @@ interface Alert {
 }
 
 const WATCHED: [string, string][] = [
+  ['HEARTBEAT', 'Mode and armed state'],
   ['ATTITUDE', 'Attitude'],
-  ['VFR_HUD', 'Speed and height'],
-  ['GLOBAL_POSITION_INT', 'GPS position'],
+  ['VFR_HUD', 'Speed'],
+  ['GLOBAL_POSITION_INT', 'Position and height'],
   ['SYS_STATUS', 'Battery'],
   ['SERVO_OUTPUT_RAW', 'Motor outputs'],
 ]
 
-function buildAlerts(data: Telemetry | null, socketOpen: boolean, isStale: (m: string) => boolean): Alert[] {
-  if (!socketOpen) return [{ level: 'warning', text: 'Ground station backend is offline' }]
+const TILT_MISMATCH_DEG = 10
+const SHOWN = 5
+
+function findAlerts(data: Telemetry | null, online: boolean, isStale: (m: string) => boolean): Alert[] {
+  if (!online) return [{ level: 'warning', text: 'Ground station backend is offline' }, ...(data ? recentMessages(data) : [])]
   if (!data) return []
   if (!data.link.connected) {
-    const age = data.link.heartbeat_age
-    return [{ level: 'warning', text: age === null ? 'No telemetry received yet' : `No telemetry for ${age.toFixed(0)} s` }]
+    const age = data.link.silent_for
+    return [{ level: 'warning', text: age === null ? 'No telemetry received yet' : `No telemetry for ${age.toFixed(0)} s` }, ...recentMessages(data)]
   }
 
   const alerts: Alert[] = []
@@ -40,21 +44,41 @@ function buildAlerts(data: Telemetry | null, socketOpen: boolean, isStale: (m: s
   if (rem !== null && rem < AIRCRAFT.reservePct) alerts.push({ level: 'warning', text: `Battery below landing reserve (${rem}%)` })
   else if (rem !== null && rem < AIRCRAFT.reservePct + 10) alerts.push({ level: 'caution', text: `Battery getting low (${rem}%)` })
 
-  const alt = data.hud.alt
+  const alt = data.position.relative_alt
   if (alt !== null && alt > AIRCRAFT.heightLimit) alerts.push({ level: 'warning', text: `Above the ${AIRCRAFT.heightLimit} m height limit` })
   else if (alt !== null && alt > AIRCRAFT.heightLimit * 0.9) alerts.push({ level: 'caution', text: `Close to the ${AIRCRAFT.heightLimit} m height limit` })
 
-  if (data.radio.rssi !== null && data.radio.rssi < 60) alerts.push({ level: 'caution', text: 'Weak telemetry signal' })
+  const rssi = radioSignal(data)
+  if (rssi !== null && rssi < AIRCRAFT.weakRssi) alerts.push({ level: 'caution', text: 'Weak telemetry signal' })
 
-  for (const m of data.messages) {
-    if (data.time - m.time > 20) break // only recent ones
-    if (m.level !== 'info') alerts.push({ level: m.level, text: m.text })
+  if (!isStale('ATTITUDE') && (data.attitude.roll === null || data.attitude.pitch === null)) {
+    alerts.push({ level: 'warning', text: 'The aircraft sends no usable attitude' })
   }
-  return alerts
+
+  const [left, right] = data.servos.tilt_deg
+  if (left != null && right != null && Math.abs(left - right) > TILT_MISMATCH_DEG) {
+    alerts.push({ level: 'warning', text: `Front rotors tilted differently (${fmt(left, 0)}° and ${fmt(right, 0)}°)` })
+  }
+
+  if (data.armed && data.home && !data.home.from_takeoff) {
+    alerts.push({ level: 'caution', text: 'Take-off point not known. Distance is from where we first saw the aircraft' })
+  }
+
+  return [...alerts, ...recentMessages(data)]
 }
 
-export function AttentionPanel({ data, isStale, socketOpen }: PanelProps & { socketOpen: boolean }) {
-  const alerts = buildAlerts(data, socketOpen, isStale)
+/** Most serious first, each text once. */
+function sortAlerts(alerts: Alert[]): Alert[] {
+  const sorted = [...alerts.filter((a) => a.level === 'warning'), ...alerts.filter((a) => a.level === 'caution')]
+  return sorted.filter((a, i) => sorted.findIndex((b) => b.text === a.text) === i)
+}
+
+function recentMessages(data: Telemetry): Alert[] {
+  return data.messages.flatMap((m) => (m.level !== 'info' && data.time - m.time <= 20 ? [{ level: m.level, text: m.text }] : []))
+}
+
+export function AttentionPanel({ data, isStale, online }: PanelProps & { online: boolean }) {
+  const alerts = sortAlerts(findAlerts(data, online, isStale))
   if (alerts.length === 0) {
     return (
       <section className="panel attention attention--clear" aria-label="Needs attention">
@@ -62,7 +86,9 @@ export function AttentionPanel({ data, isStale, socketOpen }: PanelProps & { soc
       </section>
     )
   }
-  const worst = alerts.some((a) => a.level === 'warning') ? 'warning' : 'caution'
+  const warnings = alerts.filter((a) => a.level === 'warning').length
+  const worst = warnings ? 'warning' : 'caution'
+  const shown = alerts.slice(0, Math.max(SHOWN, warnings)) // never hide a warning
   return (
     <section className={`panel attention attention--${worst}`} aria-label="Needs attention" aria-live="polite">
       <div className="attention__head">
@@ -73,11 +99,12 @@ export function AttentionPanel({ data, isStale, socketOpen }: PanelProps & { soc
         <span className="attention__title">Needs attention</span>
       </div>
       <ul className="attention__list">
-        {alerts.slice(0, 5).map((a, i) => (
-          <li key={i} className={`attention__item attention__item--${a.level}`}>
+        {shown.map((a) => (
+          <li key={a.text} className={`attention__item attention__item--${a.level}`}>
             {a.text}
           </li>
         ))}
+        {alerts.length > shown.length && <li className="muted small">and {alerts.length - shown.length} more</li>}
       </ul>
     </section>
   )
@@ -99,16 +126,17 @@ const arc = (from: number, to: number) => {
 }
 
 export function TiltPanel({ data, isStale }: PanelProps) {
-  const tilt = data?.servos.tilt_deg ?? null
+  const [left, right] = data?.servos.tilt_deg ?? []
+  const tilt = left != null && right != null ? (left + right) / 2 : (left ?? right ?? null)
   const t = tilt ?? 0
   const mode = data?.mode ?? ''
   const inTransition = mode.startsWith('Transition')
-  const rearPwm = data?.servos.motors[2]
-  const rearPct = rearPwm ? Math.round(((rearPwm - 1000) / 1000) * 100) : null
+  const backToHover = mode === 'Transition to hover'
+  const rearPct = outputPct(data?.servos.motors[2])
   const [nx, ny] = pt(t, R - 4)
 
   let status = mode || '–'
-  if (inTransition) status = `${Math.round((t / 90) * 100)}% through transition`
+  if (inTransition && tilt !== null) status = `${Math.round((backToHover ? 1 - t / 90 : t / 90) * 100)}% through transition`
 
   return (
     <section className={`panel ${isStale('SERVO_OUTPUT_RAW') ? 'is-stale' : ''}`} aria-label="Rotor tilt">
@@ -136,11 +164,11 @@ export function TiltPanel({ data, isStale }: PanelProps) {
         </div>
       </div>
       <div className="grid-2 divider-top">
-        <Stat label="Airspeed / cruise" value={`${fmt(data?.hud.airspeed)} / ${AIRCRAFT.cruiseSpeed}`} unit="m/s" />
+        <Stat label="Airspeed / cruise" value={`${fmt(data?.hud.airspeed)} / ${AIRCRAFT.cruiseSpeed}`} unit="m/s" tone={isStale('VFR_HUD') ? 'muted' : 'normal'} />
         <Stat
           label="Rear motor"
-          value={rearPct === null ? '–' : `${rearPct}%`}
-          unit={inTransition && t > 0 ? 'slowing' : undefined}
+          value={rearPct === null ? '–' : `${fmt(rearPct, 0)}%`}
+          unit={!inTransition ? undefined : backToHover ? 'speeding up' : 'slowing'}
         />
       </div>
     </section>
@@ -160,7 +188,7 @@ export function BatteryPanel({ data, isStale }: PanelProps) {
     const ahLeft = ((rem - AIRCRAFT.reservePct) / 100) * AIRCRAFT.batteryCapacityAh
     untilReserve = ahLeft <= 0 ? 'At landing reserve' : `${Math.round((ahLeft / current) * 60)} min until landing reserve`
   } else if (rem !== null) {
-    untilReserve = 'Not drawing power'
+    untilReserve = current === null ? 'No current reading' : 'Not drawing power'
   }
   const usedWh = rem !== null ? ((100 - rem) / 100) * PACK_WH : null
 
@@ -192,7 +220,8 @@ export function BatteryPanel({ data, isStale }: PanelProps) {
 
 // --- Efficiency ------------------------------------------------------------
 
-export function EfficiencyPanel({ data }: PanelProps) {
+export function EfficiencyPanel({ data, isStale }: PanelProps) {
+  const stale = isStale('SYS_STATUS') || isStale('VFR_HUD')
   const v = data?.battery.voltage ?? null
   const a = data?.battery.current ?? null
   const gs = data?.hud.groundspeed ?? null
@@ -207,10 +236,10 @@ export function EfficiencyPanel({ data }: PanelProps) {
   const pct = enduranceMin === null ? 0 : Math.min(100, (enduranceMin / scaleMax) * 100)
 
   return (
-    <section className="panel" aria-label="Efficiency">
+    <section className={`panel ${stale ? 'is-stale' : ''}`} aria-label="Efficiency">
       <div className="panel__head">
         <span className="panel__title">Efficiency</span>
-        <span className="muted small">{whPerKm === null ? 'Shown in forward flight' : 'Live estimate'}</span>
+        <span className="muted small">{stale ? 'Not updating' : whPerKm === null ? 'Shown in forward flight' : 'Live estimate'}</span>
       </div>
       <div className="eff__top">
         <span className="big-number">{fmt(whPerKm)}</span>

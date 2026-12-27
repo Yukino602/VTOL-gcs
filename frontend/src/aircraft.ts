@@ -6,6 +6,7 @@ export const AIRCRAFT = {
   reservePct: 25, // % battery kept for landing
   batteryCells: 12,
   batteryCapacityAh: 10,
+  weakRssi: 60, // telemetry signal below this is weak (SiK scale, 0 to 255)
   geofenceM: 500, // m radius around home, drawn on the map
   enduranceTargetMin: [90, 120] as const,
 }
