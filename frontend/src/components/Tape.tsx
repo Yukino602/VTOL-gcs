@@ -68,7 +68,7 @@ export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit, st
           fill="var(--accent)"
         />
       )}
-      <rect x={boxX} y={MID - BOX_H / 2} width="64" height={BOX_H} rx="2" fill={over ? '#FF5A4E' : '#f4ecd8'} />
+      <rect x={boxX} y={MID - BOX_H / 2} width="64" height={BOX_H} rx="2" fill={over ? '#FF5A4E' : '#f7f7f5'} />
       <text x={boxX + 32} y={MID + 7} textAnchor="middle" className="tape__value">
         {value === null ? '–' : value.toFixed(1)}
       </text>

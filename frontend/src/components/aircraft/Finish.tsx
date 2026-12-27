@@ -66,7 +66,7 @@ export function Finish({ of, shell = false, map }: { of: FinishName; shell?: boo
       {...FINISH[of]}
       {...(map && { map })}
       {...(ghost && { onBeforeCompile: xray, customProgramCacheKey: () => 'xray', clearcoat: 0 })}
-      emissive="#17a896"
+      emissive="#9db52c"
       emissiveIntensity={glow}
       side={THREE.DoubleSide}
       transparent={ghost}

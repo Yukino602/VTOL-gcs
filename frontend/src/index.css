@@ -1,17 +1,18 @@
-/* The look comes from real cockpits: turquoise painted panels, dark glass, round gauges, and
-   B612, the typeface Airbus had made for its cockpit screens.
-   Night (default) is for indoors and dusk; day is dark on light for direct sun.
-   Aqua means guidance and selection. Amber and red appear only for problems. */
+/* The look comes from real cockpits: dark panels, black glass, round gauges, and B612, the
+   typeface Airbus had made for its cockpit screens.
+   Night (default) is carbon grey, for indoors and dusk; day is dark on light, for direct sun.
+   The accent (lime at night, blue by day) means guidance and selection. Amber and red appear
+   only for problems. */
 :root {
-  --bg: #1b5455;
-  --glass: #08191b;
-  --line: #4b8380;
-  --line-soft: #1c3a3b;
-  --ink: #f4ecd8;
-  --ink-2: #b4d3c9;
-  --accent: #62e0cc;
-  --accent-soft: #12504c;
-  --accent-ink: #8cf0df;
+  --bg: #202123;
+  --glass: #0c0c0d;
+  --line: #55585c;
+  --line-soft: #2a2b2e;
+  --ink: #f7f7f5;
+  --ink-2: #b5b7ba;
+  --accent: #d4f04a;
+  --accent-soft: #3b4414;
+  --accent-ink: #e2f77f;
   --caution: #ffc65c;
   --caution-strong: #f0a92e;
   --caution-bg: #f5b53d;
@@ -19,15 +20,15 @@
   --warning-strong: #ff5a4e;
   --warning-bg: #b3261c;
   --focus: #9fd4ff;
-  --smoke: rgba(4, 20, 22, 0.74);
-  --dial-rim: #0f3536;
-  --phase-hover: #17393a;
-  --phase-cruise: #102b2c;
-  --phase-ground: #0b2022;
-  --map-bg: #0b2022;
-  --map-ring: #24494a;
-  --stage-near: #2a6260;
-  --stage-far: #08191b;
+  --smoke: rgba(10, 10, 11, 0.78);
+  --dial-rim: #2d2f32;
+  --phase-hover: #2c2e31;
+  --phase-cruise: #1f2022;
+  --phase-ground: #151617;
+  --map-bg: #151617;
+  --map-ring: #36383b;
+  --stage-near: #4a4d51;
+  --stage-far: #0c0c0d;
   color-scheme: dark;
   --radius: 5px;
   --type: 'B612', 'Segoe UI', sans-serif;
@@ -39,15 +40,15 @@
 }
 
 :root[data-theme='day'] {
-  --bg: #8cc3b8;
-  --glass: #f4f5ea;
-  --line: #4f8d84;
-  --line-soft: #d5dccd;
-  --ink: #07282a;
-  --ink-2: #1f4a4a;
-  --accent: #00786b;
-  --accent-soft: #bfe3da;
-  --accent-ink: #005a50;
+  --bg: #d3dbe2;
+  --glass: #ffffff;
+  --line: #8595a5;
+  --line-soft: #dde3e9;
+  --ink: #101b2b;
+  --ink-2: #43546a;
+  --accent: #1550d6;
+  --accent-soft: #d5e1fd;
+  --accent-ink: #0f3fae;
   --caution: #693c00;
   --caution-strong: #a86200;
   --caution-bg: #ffc552;
@@ -55,15 +56,15 @@
   --warning-strong: #c9281c;
   --warning-bg: #b3261c;
   --focus: #0b3f9c;
-  --smoke: rgba(7, 40, 42, 0.9);
-  --dial-rim: #cfd8ca;
-  --phase-hover: #dfe8dd;
-  --phase-cruise: #e9eee2;
-  --phase-ground: #f4f5ea;
-  --map-bg: #e6ede2;
-  --map-ring: #bccfc4;
-  --stage-near: #e3eee6;
-  --stage-far: #a3c9bf;
+  --smoke: rgba(16, 27, 43, 0.88);
+  --dial-rim: #c3cdd7;
+  --phase-hover: #dbe5f5;
+  --phase-cruise: #e8eef7;
+  --phase-ground: #f3f6fa;
+  --map-bg: #e9eef3;
+  --map-ring: #bcc8d4;
+  --stage-near: #f3f6f9;
+  --stage-far: #b9c6d2;
   color-scheme: light;
 }
 
@@ -265,13 +266,13 @@ button:focus-visible, input:focus-visible {
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: #f4ecd8;
+  color: #f7f7f5;
   font: 700 13px var(--type);
   cursor: pointer;
   white-space: nowrap;
 }
 
-.seg--on { background: #f4ecd8; color: #08191b; }
+.seg--on { background: #f7f7f5; color: #0c0c0d; }
 .seg--icon { width: 36px; padding: 0; font-size: 20px; }
 .seg:disabled { cursor: default; }
 
@@ -286,12 +287,12 @@ button:focus-visible, input:focus-visible {
   padding: 9px 12px;
   border-radius: 5px;
   background: var(--smoke);
-  color: #f4ecd8;
+  color: #f7f7f5;
   font-size: 13px;
   white-space: nowrap;
 }
 
-.dot { width: 9px; height: 9px; border-radius: 50%; background: #9aa6b2; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #a4a7ab; }
 .dot--rec { background: #ff5a4e; }
 
 .hero__novideo {
@@ -302,7 +303,7 @@ button:focus-visible, input:focus-visible {
   padding: 5px 10px;
   border-radius: 3px;
   background: var(--smoke);
-  color: #e6ebef;
+  color: #ebebe9;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -319,9 +320,9 @@ button:focus-visible, input:focus-visible {
 
 .tape--left { left: 18px; }
 .tape--right { right: 18px; }
-.tape__caption { font: 11px var(--type); fill: #d8e0e7; }
+.tape__caption { font: 11px var(--type); fill: #dededc; }
 .tape__label { font: 13px var(--type); fill: #fff; }
-.tape__value { font: 700 17px var(--type); fill: #08191b; }
+.tape__value { font: 700 17px var(--type); fill: #0c0c0d; }
 
 .hero__pip {
   position: absolute;
@@ -332,7 +333,7 @@ button:focus-visible, input:focus-visible {
   aspect-ratio: 16 / 10;
   padding: 0;
   border-radius: 5px;
-  border: 2px solid #f4ecd8;
+  border: 2px solid #f7f7f5;
   background: var(--map-bg);
   overflow: hidden;
   cursor: pointer;
@@ -396,18 +397,18 @@ button:focus-visible, input:focus-visible {
   position: absolute;
   inset: 10px;
   border-radius: 50%;
-  background: #f4ecd8;
-  box-shadow: 0 0 0 3px rgba(4, 20, 22, 0.6);
+  background: #f7f7f5;
+  box-shadow: 0 0 0 3px rgba(10, 10, 11, 0.6);
   transition: inset 0.15s;
 }
-.marker--none .marker__dot { background: #7fa39b; }
+.marker--none .marker__dot { background: #8a8e94; }
 .marker--caution .marker__dot { background: #ffb938; }
 .marker--warning .marker__dot { background: #ff5a4e; }
 .marker--caution .marker__dot, .marker--warning .marker__dot { inset: 8px; }
 .marker--hover, .marker--on, .marker:focus-visible { z-index: 2; }
 .marker--hover .marker__dot, .marker--on .marker__dot, .marker:focus-visible .marker__dot { inset: 7px; }
 /* Hollow once picked, so it never covers the part you are looking at */
-.marker--on .marker__dot { inset: 2px; background: transparent; box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 1px rgba(4, 20, 22, 0.6); }
+.marker--on .marker__dot { inset: 2px; background: transparent; box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 1.5px var(--glass); }
 .marker__name {
   position: absolute;
   left: 50%;
@@ -415,8 +416,8 @@ button:focus-visible, input:focus-visible {
   transform: translateX(-50%);
   padding: 4px 9px;
   border-radius: 3px;
-  background: #04191b;
-  color: #f4ecd8;
+  background: #0c0c0d;
+  color: #f7f7f5;
   font: 700 13px var(--type);
   white-space: nowrap;
   opacity: 0;
@@ -487,7 +488,7 @@ button:focus-visible, input:focus-visible {
   height: 44px;
   border-radius: 5px;
   background: var(--smoke);
-  color: #f4ecd8;
+  color: #f7f7f5;
   font-size: 13px;
   font-weight: 700;
 }
@@ -520,7 +521,7 @@ button:focus-visible, input:focus-visible {
 
 /* --- Map ---------------------------------------------------------------- */
 .mapview { width: 100%; height: 100%; display: block; background: var(--map-bg); }
-.map__ring-label { font: 12px var(--type); fill: #9aa6b2; }
+.map__ring-label { font: 12px var(--type); fill: #a4a7ab; }
 .map__home { font: 700 24px var(--type); fill: var(--glass); }
 .map__caption { font: 14px var(--type); fill: var(--ink-2); }
 

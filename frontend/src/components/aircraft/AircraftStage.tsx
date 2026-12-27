@@ -15,8 +15,8 @@ const FLOOR_Y = -0.32
 const RING = 15 // px, radius of the ring around the picked part
 
 const STAGE = {
-  night: { ink: '#b9cfc5', accent: '#62e0cc', shadow: 0.65, light: 2.2, env: 0.85 },
-  day: { ink: '#1d4646', accent: '#00695f', shadow: 0.4, light: 2.4, env: 1 },
+  night: { ink: '#b5b7ba', accent: '#d4f04a', shadow: 0.65, light: 2.2, env: 0.85 },
+  day: { ink: '#43546a', accent: '#1550d6', shadow: 0.4, light: 2.4, env: 1 },
 }
 
 /** Camera position and target. Phones get more distance, so the wings fit across the narrow screen. */
