@@ -12,10 +12,11 @@ import { VtolModel } from './VtolModel'
 const HOME_VIEW: Vec3 = [-1.15, 0.72, -1.55]
 const HOME_TARGET: Vec3 = [0, -0.03, 0.05]
 const FLOOR_Y = -0.32
+const RING = 15 // px, radius of the ring around the picked part
 
 const STAGE = {
-  night: { ink: '#a9bccb', accent: '#f062b4', shadow: 0.65, light: 2.2, env: 0.85 },
-  day: { ink: '#33475a', accent: '#b0177a', shadow: 0.4, light: 2.4, env: 1 },
+  night: { ink: '#b9cfc5', accent: '#62e0cc', shadow: 0.65, light: 2.2, env: 0.85 },
+  day: { ink: '#1d4646', accent: '#00695f', shadow: 0.4, light: 2.4, env: 1 },
 }
 
 /** Camera position and target. Phones get more distance, so the wings fit across the narrow screen. */
@@ -73,7 +74,7 @@ function CompassFloor({ heading, theme, reducedMotion }: { heading: number | nul
  * Sits inside the model so its anchors move with the aircraft. Each frame it places the
  * page's marker buttons over their parts and joins the picked one to its card.
  */
-function MarkerTracker({ selected, wrap, line }: { selected: PartId | null; wrap: RefObject<HTMLDivElement | null>; line: RefObject<SVGLineElement | null> }) {
+function MarkerTracker({ selected, wrap, line }: { selected: PartId | null; wrap: RefObject<HTMLDivElement | null>; line: RefObject<SVGPathElement | null> }) {
   const root = useRef<THREE.Group>(null)
   const p = useMemo(() => new THREE.Vector3(), [])
   useFrame(({ camera, size }) => {
@@ -89,12 +90,20 @@ function MarkerTracker({ selected, wrap, line }: { selected: PartId | null; wrap
       el.style.transform = `translate(${x - 16}px, ${y - 16}px)`
       if (part.id !== selected || !line.current) continue
       const card = wrap.current.querySelector<HTMLElement>('.part-card')
-      if (!card) continue
-      const below = card.offsetTop > size.height * 0.45 // phone layout: the card sits under the model
-      line.current.setAttribute('x1', String(x))
-      line.current.setAttribute('y1', String(y))
-      line.current.setAttribute('x2', String(below ? card.offsetLeft + card.offsetWidth / 2 : card.offsetLeft))
-      line.current.setAttribute('y2', String(below ? card.offsetTop : card.offsetTop + 28))
+      const head = card?.querySelector<HTMLElement>('.part-card__head')
+      if (!card || !head) continue
+      const width = head.offsetWidth
+      if (card.offsetTop > 40) {
+        // Phone: the callout sits below, so the line drops onto a bar above the name
+        const top = card.offsetTop + head.offsetTop - 8
+        line.current.setAttribute('d', `M${x} ${Math.min(y + RING, top)}V${top}M${card.offsetLeft + head.offsetLeft} ${top}h${width}`)
+        continue
+      }
+      // From the edge of the ring to the callout, then on under the part's name
+      const left = card.offsetLeft + head.offsetLeft
+      const shelf = card.offsetTop + head.offsetTop + head.offsetHeight - card.scrollTop
+      const gap = Math.min(1, RING / Math.max(1, Math.hypot(left - x, shelf - y)))
+      line.current.setAttribute('d', `M${x + (left - x) * gap} ${y + (shelf - y) * gap}L${left} ${shelf}h${width}`)
     }
   })
   return <group ref={root} />
@@ -107,7 +116,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
   const [previewTilt, setPreviewTilt] = useState(0)
   const controls = useRef<CameraControls>(null)
   const wrap = useRef<HTMLDivElement>(null)
-  const line = useRef<SVGLineElement>(null)
+  const line = useRef<SVGPathElement>(null)
   const reducedMotion = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)').matches, [])
 
   const part = PARTS.find((p) => p.id === selected) ?? null
@@ -142,7 +151,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
     if (distance > 0.6) at.multiplyScalar(0.75) // far views keep more of the aircraft in frame
     const right = at.clone().sub(eye).cross(new THREE.Vector3(0, 1, 0)).normalize()
     if (isNarrow()) at.y -= distance * 0.33
-    else at.addScaledVector(right, distance * 0.15)
+    else at.addScaledVector(right, distance * 0.18)
     lookFrom(eye, at)
   }
 
@@ -233,7 +242,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
       {part && (
         <>
           <svg className="stage__leader" aria-hidden="true">
-            <line ref={line} />
+            <path ref={line} />
           </svg>
           <PartCard part={part} data={data} isStale={isStale} onClose={() => goHome()} />
         </>

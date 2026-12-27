@@ -1,6 +1,7 @@
 import { AIRCRAFT, PACK_WH } from '../../aircraft'
 import { clamp, fmt, outputPct } from '../../format'
 import type { Telemetry } from '../../types'
+import type { Gauge } from '../Dial'
 
 export type PartId =
   | 'front-left'
@@ -30,6 +31,8 @@ export interface Reading {
   unit?: string
   /** The message this one comes from, when it is not the part's own */
   from?: string
+  /** Drawn as a round gauge instead of a line of text */
+  gauge?: Gauge
 }
 
 export interface PartInfo {
@@ -54,6 +57,8 @@ export interface PartInfo {
   view: Vec3
   /** The MAVLink message the readings come from. null = nothing connected yet */
   message: string | null
+  /** Show the artificial horizon */
+  horizon?: boolean
   read: (d: Telemetry) => Reading[]
   check: (d: Telemetry) => { health: Health; text: string }
 }
@@ -65,7 +70,7 @@ function motor(index: number, tilts: boolean): Pick<PartInfo, 'message' | 'read'
   return {
     message: 'SERVO_OUTPUT_RAW',
     read: (d) => [
-      { label: 'Output', value: fmt(outputPct(d.servos.motors[index]), 0), unit: '%' },
+      { label: 'Output', value: fmt(outputPct(d.servos.motors[index]), 0), unit: '%', gauge: { at: outputPct(d.servos.motors[index]), min: 0, max: 100, step: 20 } },
       { label: 'Signal', value: fmt(d.servos.motors[index], 0), unit: 'µs' },
       { label: 'Tilt', value: tilts ? fmt(d.servos.tilt_deg[index], 0) : 'Fixed', unit: tilts ? '°' : undefined },
     ],
@@ -83,7 +88,7 @@ function elevon(index: number): Pick<PartInfo, 'message' | 'read' | 'check'> {
   return {
     message: 'SERVO_OUTPUT_RAW',
     read: (d) => [
-      { label: 'Travel used', value: fmt(elevonPct(d.servos.elevons[index]), 0), unit: '%' },
+      { label: 'Travel used', value: fmt(elevonPct(d.servos.elevons[index]), 0), unit: '%', gauge: { at: elevonPct(d.servos.elevons[index]), min: -100, max: 100, step: 50 } },
       { label: 'Signal', value: fmt(d.servos.elevons[index], 0), unit: 'µs' },
       { label: 'Roll', value: fmt(d.attitude.roll), unit: '°', from: 'ATTITUDE' },
     ],
@@ -171,7 +176,7 @@ export const PARTS: PartInfo[] = [
     read: (d) => {
       const { voltage, current, remaining } = d.battery
       return [
-        { label: 'Charge', value: fmt(remaining, 0), unit: '%' },
+        { label: 'Charge', value: fmt(remaining, 0), unit: '%', gauge: { at: remaining, min: 0, max: 100, step: 20, low: AIRCRAFT.reservePct } },
         { label: 'Voltage', value: fmt(voltage), unit: 'V' },
         { label: 'Current', value: fmt(current), unit: 'A' },
         { label: 'Used', value: fmt(remaining === null ? null : ((100 - remaining) / 100) * PACK_WH, 0), unit: 'Wh' },
@@ -195,6 +200,7 @@ export const PARTS: PartInfo[] = [
     anchor: [0, -0.016, 0.066],
     view: [-0.07, 0.095, 0.145],
     message: 'ATTITUDE',
+    horizon: true,
     read: (d) => [
       { label: 'Mode', value: d.mode ?? '–' },
       { label: 'Roll', value: fmt(d.attitude.roll), unit: '°' },
@@ -236,10 +242,10 @@ export const PARTS: PartInfo[] = [
     view: [0.13, 0.13, 0.27],
     message: 'RADIO_STATUS',
     read: (d) => [
-      { label: 'Signal here', value: fmt(d.radio.rssi, 0) },
-      { label: 'Signal at aircraft', value: fmt(d.radio.remrssi, 0) },
+      { label: 'Signal here', value: fmt(d.radio.rssi, 0), gauge: { at: d.radio.rssi, min: 0, max: 250, step: 50, low: AIRCRAFT.weakRssi } },
+      { label: 'At aircraft', value: fmt(d.radio.remrssi, 0) },
       { label: 'Noise', value: fmt(d.radio.noise, 0) },
-      { label: 'Receive errors', value: fmt(d.radio.rxerrors, 0) },
+      { label: 'Errors', value: fmt(d.radio.rxerrors, 0) },
     ],
     check: ({ radio: { rssi } }) => {
       if (rssi === null) return { health: 'none', text: 'No reading' }
@@ -256,8 +262,8 @@ export const PARTS: PartInfo[] = [
     view: [0.45, 0.2, -1.15],
     message: 'VFR_HUD',
     read: (d) => [
-      { label: 'Airspeed', value: fmt(d.hud.airspeed), unit: 'm/s' },
-      { label: 'Cruise target', value: fmt(AIRCRAFT.cruiseSpeed, 0), unit: 'm/s' },
+      { label: 'Airspeed', value: fmt(d.hud.airspeed), unit: 'm/s', gauge: { at: d.hud.airspeed, min: 0, max: 30, step: 5, mark: AIRCRAFT.cruiseSpeed } },
+      { label: 'Cruise', value: fmt(AIRCRAFT.cruiseSpeed, 0), unit: 'm/s' },
       { label: 'Climb', value: fmt(d.hud.climb), unit: 'm/s' },
     ],
     check: (d) => (d.hud.airspeed === null ? { health: 'none', text: 'No reading' } : { health: 'ok', text: 'Reading' }),

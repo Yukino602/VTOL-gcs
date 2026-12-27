@@ -4,7 +4,7 @@ import { useTheme } from './useTheme'
 import { Header } from './components/Header'
 import { HeroView } from './components/HeroView'
 import { DetailsTabs } from './components/DetailsTabs'
-import { AttentionPanel, BatteryPanel, EfficiencyPanel, TiltPanel } from './components/SidePanels'
+import { AttentionPanel, BatteryPanel, EndurancePanel, TiltPanel } from './components/SidePanels'
 
 export default function App() {
   const { data, online, sendCommand, isStale } = useTelemetry()
@@ -24,7 +24,7 @@ export default function App() {
           <AttentionPanel {...panelProps} online={online} />
           <TiltPanel {...panelProps} />
           <BatteryPanel {...panelProps} />
-          <EfficiencyPanel {...panelProps} />
+          <EndurancePanel {...panelProps} />
         </aside>
       </div>
     </div>

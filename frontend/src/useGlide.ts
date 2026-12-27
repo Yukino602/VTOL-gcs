@@ -16,7 +16,7 @@ export function useGlide(target: number | null, wrap?: number): number | null {
     let frame = 0
     let last = performance.now()
     const step = (time: number) => {
-      const dt = Math.min(Math.max(time - last, 0) / 1000, 0.05)
+      const dt = Math.max(time - last, 0) / 1000 // real time, so a slow computer never lags behind
       last = time
       if (target === null || now.current === null || reducedMotion.matches) {
         now.current = target // nothing to glide from

@@ -54,7 +54,7 @@ export function Header({ data, online, sendCommand, theme, onToggleTheme }: Head
   else if (linkUp) sub = !armed ? 'Disarmed' : data?.armed_at ? `Armed for ${fmtDuration(data.time - data.armed_at)}` : 'Armed'
 
   return (
-    <header className="header panel">
+    <header className="header">
       <div className="header__id">
         <svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
           <path d="M4 15h22" />

@@ -8,7 +8,7 @@ interface TapeProps {
   /** pixels per unit and the gap between labelled ticks */
   pxPerUnit: number
   step: number
-  bug?: number // magenta target marker
+  bug?: number // target marker
   limit?: number // red limit line
   stale: boolean
 }
@@ -45,7 +45,7 @@ export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit, st
       role="img"
       aria-label={`${title}: ${value === null ? 'no data' : `${value.toFixed(1)} ${unit}`}`}
     >
-      <rect x="0" y="0" width="84" height={H} rx="10" fill="rgba(12,20,28,0.55)" />
+      <rect x="0" y="0" width="84" height={H} rx="3" fill="var(--smoke)" />
       <text x="42" y="16" textAnchor="middle" className="tape__caption">
         {title}
       </text>
@@ -68,7 +68,7 @@ export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit, st
           fill="var(--accent)"
         />
       )}
-      <rect x={boxX} y={MID - BOX_H / 2} width="64" height={BOX_H} rx="6" fill={over ? '#FF5A4E' : '#fff'} />
+      <rect x={boxX} y={MID - BOX_H / 2} width="64" height={BOX_H} rx="2" fill={over ? '#FF5A4E' : '#f4ecd8'} />
       <text x={boxX + 32} y={MID + 7} textAnchor="middle" className="tape__value">
         {value === null ? '–' : value.toFixed(1)}
       </text>
