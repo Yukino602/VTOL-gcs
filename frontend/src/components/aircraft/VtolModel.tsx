@@ -22,7 +22,7 @@ import {
 } from './geometry'
 import { Battery, FlightController, Harness, Receiver, SpeedController, TelemetryRadio } from './Electronics'
 import { GimbalCamera, Gps, Rotor, TiltHead, TiltServo } from './Hardware'
-import { HighlightContext, noRaycast, type Highlight } from './highlight'
+import { HighlightContext, noRaycast, shellEvents, type Highlight } from './highlight'
 
 const rad = THREE.MathUtils.degToRad
 const ROTOR_X = 0.4
@@ -30,14 +30,15 @@ const PIVOT: [number, number] = [0.034, -0.15] // height and length position of 
 
 /** One half of the wing. The left half is a mirrored copy. */
 function HalfWing({ side, elevonRef }: { side: 1 | -1; elevonRef: RefObject<THREE.Group | null> }) {
-  const { seeInside } = useContext(HighlightContext)!
-  const pass = seeInside ? { raycast: noRaycast } : {}
+  const highlight = useContext(HighlightContext)!
+  const { seeInside } = highlight
+  const shell = shellEvents(highlight)
   return (
     <group scale={[side, 1, 1]}>
-      <mesh geometry={wingGeometry} castShadow={!seeInside} receiveShadow {...pass}>
+      <mesh geometry={wingGeometry} castShadow={!seeInside} receiveShadow {...shell}>
         <Finish of="paint" shell />
       </mesh>
-      <mesh geometry={wingTipGeometry} castShadow={!seeInside} {...pass}>
+      <mesh geometry={wingTipGeometry} castShadow={!seeInside} {...shell}>
         <Finish of="charcoal" shell />
       </mesh>
       {/* Carbon spar that stiffens the foam wing */}
@@ -83,7 +84,7 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
   const elevonLeft = useRef<THREE.Group>(null)
   const elevonRight = useRef<THREE.Group>(null)
   const props = useRef<{ prop: THREE.Group; blur: THREE.Mesh }[]>([])
-  const now = useRef({ roll: 0, pitch: 0, tilt: 0, left: 0, right: 0 })
+  const now = useRef({ roll: 0, pitch: 0, tiltLeft: 0, tiltRight: 0, left: 0, right: 0 })
 
   const spinners = useMemo(
     () =>
@@ -102,24 +103,27 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05)
     const servo = (pwm: number | null | undefined) => (pwm ? clamp((pwm - 1500) / 500, -1, 1) * 25 : 0)
+    const [left, right] = data?.servos.tilt_deg ?? []
+    const n = now.current
     // With the link lost these hold their last values, so the model freezes as last seen
     const goal = {
-      roll: data?.attitude.roll ?? 0,
-      pitch: data?.attitude.pitch ?? 0,
-      tilt: data ? (data.servos.tilt_deg ?? previewTilt) : previewTilt,
+      roll: data?.attitude.roll ?? n.roll, // unknown is not level, so keep the last pose
+      pitch: data?.attitude.pitch ?? n.pitch,
+      tiltLeft: left ?? right ?? previewTilt,
+      tiltRight: right ?? left ?? previewTilt,
       left: servo(data?.servos.elevons[0]),
       right: servo(data?.servos.elevons[1]),
     }
-    const n = now.current
     const ease = reducedMotion ? 1 : 1 - Math.exp(-dt * 8)
     let moving = false
+    n.roll += Math.round((goal.roll - n.roll) / 360) * 360 // from 179° to -179° is 2°, not a full roll
     for (const k of Object.keys(goal) as (keyof typeof goal)[]) {
       n[k] += (goal[k] - n[k]) * ease
       if (Math.abs(goal[k] - n[k]) > 0.02) moving = true
     }
     body.current?.rotation.set(rad(n.pitch), 0, rad(-n.roll), 'YXZ')
-    if (tiltLeft.current) tiltLeft.current.rotation.x = rad(-n.tilt)
-    if (tiltRight.current) tiltRight.current.rotation.x = rad(-n.tilt)
+    if (tiltLeft.current) tiltLeft.current.rotation.x = rad(-n.tiltLeft)
+    if (tiltRight.current) tiltRight.current.rotation.x = rad(-n.tiltRight)
     // The left wing is a mirrored copy, so its hinge axis turns the other way
     elevonLeft.current?.setRotationFromAxisAngle(elevonAxis, rad(n.left))
     elevonRight.current?.setRotationFromAxisAngle(elevonAxis, rad(n.right))
@@ -128,7 +132,7 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
       const pwm = data?.servos.motors[i]
       const power = live && data?.armed && pwm ? clamp((pwm - 1000) / 1000, 0, 1) : 0
       const running = power > 0.02
-      blur.visible = running || (i < 2 && data?.servos.tilt_deg == null && previewTilt > 0)
+      blur.visible = running || (i < 2 && left == null && right == null && previewTilt > 0)
       if (running && !reducedMotion) {
         prop.rotation.y += (i === 1 ? -1 : 1) * dt * (10 + power * 28)
         moving = true
@@ -137,15 +141,15 @@ export function VtolModel({ data, live, previewTilt, reducedMotion, children, ..
     if (moving) invalidate()
   })
 
-  const pass = highlight.seeInside ? { raycast: noRaycast } : {}
+  const shell = shellEvents(highlight)
 
   return (
     <HighlightContext.Provider value={highlight}>
       <group ref={body}>
-        <mesh geometry={bodyGeometry} castShadow={!highlight.seeInside} receiveShadow {...pass}>
+        <mesh geometry={bodyGeometry} castShadow={!highlight.seeInside} receiveShadow {...shell}>
           <Finish of="paint" shell />
         </mesh>
-        <mesh geometry={noseGeometry} castShadow={!highlight.seeInside} {...pass}>
+        <mesh geometry={noseGeometry} castShadow={!highlight.seeInside} {...shell}>
           <Finish of="charcoal" shell />
         </mesh>
         <mesh geometry={seamGeometry} raycast={noRaycast}>

@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, ContactShadows, Environment, Lightformer } from '@react-three/drei'
 import * as THREE from 'three'
@@ -31,21 +31,19 @@ interface StageProps {
   theme: Theme
 }
 
-/** If the graphics card can't draw 3D, the rest of the ground station must keep working. */
-class StageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  render() {
-    if (!this.state.failed) return this.props.children
-    return (
-      <p className="stage__failed">
-        The 3D view can’t run on this computer. Use Camera or Map above. All readings and commands still work.
-      </p>
-    )
-  }
-}
+/**
+ * Studio reflections built here, not downloaded, so this works with no internet.
+ * memo matters: without it every telemetry update would build them again, 10 times a second.
+ */
+const StudioLight = memo(function StudioLight({ intensity }: { intensity: number }) {
+  return (
+    <Environment resolution={512} frames={1} environmentIntensity={intensity}>
+      <Lightformer intensity={3} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[5, 2, 1]} />
+      <Lightformer intensity={2} position={[-4, 1, -1]} rotation-y={Math.PI / 2} scale={[4, 1, 1]} />
+      <Lightformer intensity={1.5} position={[4, 1, 2]} rotation-y={-Math.PI / 2} scale={[4, 0.6, 1]} />
+    </Environment>
+  )
+})
 
 /** Compass under the aircraft. It turns so its N always points to real north. */
 function CompassFloor({ heading, theme, reducedMotion }: { heading: number | null; theme: Theme; reducedMotion: boolean }) {
@@ -115,7 +113,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
   const part = PARTS.find((p) => p.id === selected) ?? null
   const seeInside = inside || !!part?.internal
   const live = linkUp && !isStale('ATTITUDE')
-  const hasModelData = data?.servos.tilt_deg != null
+  const connected = data?.ages.HEARTBEAT !== undefined // now or earlier
   const look = STAGE[theme]
 
   const isNarrow = () => (wrap.current?.clientWidth ?? 1000) <= 620
@@ -149,7 +147,9 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
   }
 
   let status = ''
-  if (!data || !hasModelData) status = 'No aircraft connected'
+  if (!connected) status = 'No aircraft connected'
+  else if (data?.ages.ATTITUDE === undefined) status = 'Waiting for attitude data'
+  else if (data?.attitude.roll == null || data.attitude.pitch == null) status = 'No attitude data'
   else if (!live) status = 'Showing the last known position'
 
   return (
@@ -159,7 +159,6 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
       style={{ cursor: hovered ? 'pointer' : undefined }}
       onKeyDown={(e) => e.key === 'Escape' && goHome()}
     >
-      <StageBoundary>
         <Canvas
           frameloop="demand"
           dpr={[1, 2]}
@@ -182,12 +181,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
           >
             <orthographicCamera attach="shadow-camera" args={seeInside ? [-0.38, 0.38, 0.38, -0.38, 2.5, 5] : [-1.2, 1.2, 1.2, -1.2, 0.5, 6]} />
           </directionalLight>
-          {/* Studio reflections built here, not downloaded, so this works with no internet */}
-          <Environment resolution={512} frames={1} environmentIntensity={look.env * (seeInside ? 1.7 : 1)}>
-            <Lightformer intensity={3} position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[5, 2, 1]} />
-            <Lightformer intensity={2} position={[-4, 1, -1]} rotation-y={Math.PI / 2} scale={[4, 1, 1]} />
-            <Lightformer intensity={1.5} position={[4, 1, 2]} rotation-y={-Math.PI / 2} scale={[4, 0.6, 1]} />
-          </Environment>
+          <StudioLight intensity={look.env * (seeInside ? 1.7 : 1)} />
 
           <CompassFloor heading={data?.hud.heading ?? null} theme={theme} reducedMotion={reducedMotion} />
           <ContactShadows position={[0, FLOOR_Y + 0.002, 0]} scale={3} far={0.7} blur={2.2} opacity={look.shadow} resolution={512} />
@@ -195,13 +189,14 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
           <VtolModel
             data={data}
             live={live}
-            previewTilt={previewTilt}
+            previewTilt={connected ? 0 : previewTilt}
             reducedMotion={reducedMotion}
             hovered={hovered}
             selected={selected}
             seeInside={seeInside}
             onHover={setHovered}
             onSelect={select}
+            onSkin={() => selected && goHome()}
           >
             <MarkerTracker selected={selected} wrap={wrap} line={line} />
           </VtolModel>
@@ -234,7 +229,6 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
             </button>
           ))}
         </div>
-      </StageBoundary>
 
       {part && (
         <>
@@ -256,7 +250,7 @@ export default function AircraftStage({ data, isStale, linkUp, theme }: StagePro
         <button type="button" className="seg" onClick={() => goHome()}>Reset view</button>
       </div>
 
-      {!hasModelData && (
+      {!connected && (
         <label className="stage__preview">
           <span>Try the rotor tilt</span>
           <input type="range" min="0" max="90" value={previewTilt} onChange={(e) => setPreviewTilt(Number(e.target.value))} />

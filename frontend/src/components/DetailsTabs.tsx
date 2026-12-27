@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { fmt } from '../format'
+import { fmt, outputPct } from '../format'
 import type { Telemetry } from '../types'
-import type { Sample } from '../useHistory'
+import { unbroken, type Sample } from '../useHistory'
 import { Stat } from './Stat'
 
 type Tab = 'power' | 'motors' | 'sensors' | 'log'
@@ -14,10 +14,13 @@ const TABS: [Tab, string][] = [
 
 type Phase = 'Hover' | 'Transition' | 'Cruise' | 'Ground'
 
-function phaseOf(mode: string | null, power: number | null): Phase {
-  if (!mode || power === null || power < 50) return 'Ground'
+type Point = Pick<Sample, 'mode' | 'tilt'> & { power: number }
+
+function phaseOf({ mode, tilt, power }: Point): Phase {
+  if (!mode || power < 50) return 'Ground'
   if (mode.startsWith('Transition')) return 'Transition'
-  if (mode === 'Forward flight' || mode === 'Return home') return 'Cruise'
+  if (mode === 'Forward flight') return 'Cruise'
+  if (mode === 'Return home' && (tilt === null || tilt > 45)) return 'Cruise' // it can also fly home in hover
   return 'Hover'
 }
 
@@ -28,30 +31,33 @@ const PHASE_FILL: Record<Phase, string> = {
   Ground: 'var(--surface)',
 }
 
-function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples: Sample[]; windowS: number }) {
+function PowerTab({ data, samples, windowS, isStale }: DetailsTabsProps) {
   const W = 600
   const top = 22
   const bottom = 126
   const now = data?.time ?? Date.now() / 1000
-  const points = samples.filter((s) => s.power !== null) as (Sample & { power: number })[]
+  const runs = unbroken(samples, (s) => (s.power === null ? null : { power: s.power, mode: s.mode, tilt: s.tilt }))
+  const points = runs.flat()
   const max = Math.max(100, ...points.map((s) => s.power)) * 1.1
   const x = (t: number) => W - ((now - t) / windowS) * W
   const y = (p: number) => bottom - (p / max) * (bottom - top)
 
   // Shaded bands for each run of the same flight phase
   const bands: { phase: Phase; x0: number; x1: number }[] = []
-  for (const s of points) {
-    const phase = phaseOf(s.mode, s.power)
-    const last = bands[bands.length - 1]
-    if (last && last.phase === phase) last.x1 = x(s.t)
-    else bands.push({ phase, x0: x(s.t), x1: x(s.t) })
+  for (const run of runs) {
+    run.forEach((s, i) => {
+      const phase = phaseOf(s)
+      const last = bands[bands.length - 1]
+      if (i > 0) last.x1 = x(s.t) // each band reaches the next one
+      if (i === 0 || last.phase !== phase) bands.push({ phase, x0: x(s.t), x1: x(s.t) })
+    })
   }
 
   const avg = (phase: Phase) => {
-    const vals = points.filter((s) => phaseOf(s.mode, s.power) === phase).map((s) => s.power)
+    const vals = points.filter((s) => phaseOf(s) === phase).map((s) => s.power)
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
   }
-  const transitionVals = points.filter((s) => phaseOf(s.mode, s.power) === 'Transition').map((s) => s.power)
+  const transitionVals = points.filter((s) => phaseOf(s) === 'Transition').map((s) => s.power)
   const { voltage, current } = data?.battery ?? { voltage: null, current: null }
   const nowW = voltage !== null && current !== null ? voltage * current : null
 
@@ -69,15 +75,16 @@ function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples:
             )}
           </g>
         ))}
-        {points.length > 1 && (
+        {runs.map((run, i) => (
           <polyline
-            points={points.map((s) => `${x(s.t)},${y(s.power)}`).join(' ')}
+            key={i}
+            points={run.map((s) => `${x(s.t)},${y(s.power)}`).join(' ')}
             fill="none"
             stroke="var(--ink)"
             strokeWidth="2.5"
             strokeLinejoin="round"
           />
-        )}
+        ))}
         {points.length < 2 && (
           <text x={W / 2} y={80} textAnchor="middle" className="power__empty">
             Collecting power data…
@@ -87,7 +94,7 @@ function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples:
         <text x={W} y="146" textAnchor="end" className="power__axis">Now</text>
       </svg>
       <div className="grid-2">
-        <Stat label="Now" value={fmt(nowW, 0)} unit="W" size="lg" />
+        <Stat label="Now" value={fmt(nowW, 0)} unit="W" size="lg" tone={isStale('SYS_STATUS') ? 'muted' : 'normal'} />
         <Stat label="Hover average" value={fmt(avg('Hover'), 0)} unit="W" size="lg" />
         <Stat label="Transition peak" value={fmt(transitionVals.length ? Math.max(...transitionVals) : null, 0)} unit="W" size="lg" />
         <Stat label="Cruise average" value={fmt(avg('Cruise'), 0)} unit="W" size="lg" />
@@ -99,11 +106,10 @@ function PowerTab({ data, samples, windowS }: { data: Telemetry | null; samples:
 function MotorsTab({ data, isStale }: { data: Telemetry | null; isStale: (m: string) => boolean }) {
   const stale = isStale('SERVO_OUTPUT_RAW')
   const motors = data?.servos.motors ?? []
-  const tilt = data?.servos.tilt_deg ?? null
-  const pct = (pwm: number | null | undefined) => (pwm ? ((pwm - 1000) / 1000) * 100 : null)
+  const tilt = data?.servos.tilt_deg ?? []
   const rows: [string, number | null | undefined, string][] = [
-    ['Front left', motors[0], fmt(tilt, 0)],
-    ['Front right', motors[1], fmt(tilt, 0)],
+    ['Front left', motors[0], fmt(tilt[0], 0)],
+    ['Front right', motors[1], fmt(tilt[1], 0)],
     ['Rear', motors[2], 'Fixed'],
   ]
   return (
@@ -121,7 +127,7 @@ function MotorsTab({ data, isStale }: { data: Telemetry | null; isStale: (m: str
           {rows.map(([name, pwm, t]) => (
             <tr key={name} className={stale ? 'is-stale' : ''}>
               <td>{name}</td>
-              <td className="num">{fmt(pct(pwm), 0)} %</td>
+              <td className="num">{fmt(outputPct(pwm), 0)} %</td>
               <td className="num">{pwm ?? '–'} µs</td>
               <td className="num">{t}{t !== 'Fixed' && t !== '–' ? '°' : ''}</td>
             </tr>
@@ -204,7 +210,7 @@ export function DetailsTabs({ data, samples, windowS, isStale }: DetailsTabsProp
         ))}
       </div>
       <div className="details__body">
-        {tab === 'power' && <PowerTab data={data} samples={samples} windowS={windowS} />}
+        {tab === 'power' && <PowerTab data={data} samples={samples} windowS={windowS} isStale={isStale} />}
         {tab === 'motors' && <MotorsTab data={data} isStale={isStale} />}
         {tab === 'sensors' && <SensorsTab data={data} isStale={isStale} />}
         {tab === 'log' && <LogTab data={data} />}

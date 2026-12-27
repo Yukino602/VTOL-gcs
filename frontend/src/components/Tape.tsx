@@ -1,3 +1,5 @@
+import { useGlide } from '../useGlide'
+
 interface TapeProps {
   side: 'left' | 'right'
   title: string
@@ -8,6 +10,7 @@ interface TapeProps {
   step: number
   bug?: number // magenta target marker
   limit?: number // red limit line
+  stale: boolean
 }
 
 const H = 240
@@ -15,8 +18,8 @@ const MID = 122
 const BOX_H = 32
 
 /** Moving speed / height tape like an aircraft display. The readout box stays in the middle. */
-export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit }: TapeProps) {
-  const v = value ?? 0
+export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit, stale }: TapeProps) {
+  const v = useGlide(value) ?? 0 // the scale glides, the number in the box stays exact
   const left = side === 'left'
   const tickX = left ? 62 : 8
   const labelX = left ? 56 : 28
@@ -37,7 +40,7 @@ export function Tape({ side, title, unit, value, pxPerUnit, step, bug, limit }: 
 
   return (
     <svg
-      className={`tape tape--${side}`}
+      className={`tape tape--${side} ${stale ? 'is-stale' : ''}`}
       viewBox={`0 0 84 ${H}`}
       role="img"
       aria-label={`${title}: ${value === null ? 'no data' : `${value.toFixed(1)} ${unit}`}`}

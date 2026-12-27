@@ -1,10 +1,12 @@
 import { lazy, Suspense, useState } from 'react'
 import { AIRCRAFT } from '../aircraft'
-import { clamp, fmt } from '../format'
+import { fmt } from '../format'
 import type { Telemetry } from '../types'
-import type { Sample } from '../useHistory'
+import { fromHome, type Place } from '../useHistory'
 import type { Theme } from '../useTheme'
+import { Horizon } from './Horizon'
 import { MapView } from './MapView'
+import { StageBoundary } from './StageBoundary'
 import { Tape } from './Tape'
 
 // The 3D code is large, so it loads on its own and never delays the readings
@@ -25,53 +27,49 @@ const CAMERAS = [
 
 interface HeroViewProps {
   data: Telemetry | null
-  samples: Sample[]
+  track: Place[][]
   isStale: (m: string) => boolean
   linkUp: boolean
   theme: Theme
 }
 
 /** Big view: the 3D aircraft, the camera (with horizon and tapes) or the map. */
-export function HeroView({ data, samples, isStale, linkUp, theme }: HeroViewProps) {
+export function HeroView({ data, track, isStale, linkUp, theme }: HeroViewProps) {
   const [view, setView] = useState<View>('aircraft')
   const [cam, setCam] = useState<(typeof CAMERAS)[number]['id']>('main')
   const camera = CAMERAS.find((c) => c.id === cam) ?? CAMERAS[0]
 
-  const roll = data?.attitude.roll ?? 0
-  const pitch = data?.attitude.pitch ?? 0
-  const last = samples[samples.length - 1]
-  const north = last?.north ?? null
-  const east = last?.east ?? null
-  const mapProps = { samples, north, east, heading: data?.hud.heading ?? null }
-  const fromHome = north !== null && east !== null ? Math.hypot(north, east) : null
-  const hudOld = isStale('VFR_HUD')
+  const roll = data?.attitude.roll ?? null
+  const pitch = data?.attitude.pitch ?? null
+  const height = data?.position.relative_alt ?? null
+  const place = fromHome(data?.home, data?.position.lat, data?.position.lon)
+  const speedOld = isStale('VFR_HUD')
+  const positionOld = isStale('GLOBAL_POSITION_INT')
+  const attitudeOld = isStale('ATTITUDE')
+  const mapProps = { track, place, heading: data?.hud.heading ?? null, stale: positionOld }
+  const recording = linkUp && !!data?.link.recording
+
+  let cameraNote = 'No camera feed yet. Showing the attitude horizon.'
+  if (roll === null || pitch === null) cameraNote = 'No attitude data'
+  else if (attitudeOld) cameraNote = 'Not updating. Showing the last known attitude.'
+  const cameraAlert = attitudeOld || roll === null || pitch === null
 
   return (
     <section className={`hero hero--${view}`} aria-label="Main view">
       <div className="hero__view">
         {view === 'aircraft' && (
-          <Suspense fallback={<div className="stage"><div className="stage__status">Loading the 3D model</div></div>}>
-            <AircraftStage data={data} isStale={isStale} linkUp={linkUp} theme={theme} />
-          </Suspense>
+          <StageBoundary>
+            <Suspense fallback={<div className="stage"><div className="stage__status">Loading the 3D model</div></div>}>
+              <AircraftStage data={data} isStale={isStale} linkUp={linkUp} theme={theme} />
+            </Suspense>
+          </StageBoundary>
         )}
 
         {view === 'camera' && (
           <>
             <div className="hero__layer" style={{ background: camera.sky }}>
               {/* Until the Pi camera is connected, the background is an artificial horizon driven by attitude. */}
-              <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" className="hero__layer" aria-hidden="true">
-                <g transform={`rotate(${-roll} 800 450) translate(0 ${clamp(pitch, -30, 30) * 12})`}>
-                  <rect x="-1000" y="450" width="3600" height="2000" fill={camera.ground} />
-                  <path d="M-1000 450h3600" stroke="#fff" strokeWidth="2" opacity="0.6" />
-                  {[-20, -10, 10, 20].map((p) => (
-                    <g key={p} opacity="0.75">
-                      <path d={`M${p % 20 === 0 ? 700 : 740} ${450 - p * 12}h${p % 20 === 0 ? 200 : 120}`} stroke="#fff" strokeWidth="2.5" />
-                      <text x="915" y={455 - p * 12} className="hero__pitch-label">{Math.abs(p)}</text>
-                    </g>
-                  ))}
-                </g>
-                <path d="M752 450h30l10 12 8-12 8 12 10-12h30" stroke="#FFD24A" strokeWidth="4" fill="none" />
-              </svg>
+              <Horizon roll={roll} pitch={pitch} ground={camera.ground} stale={attitudeOld} />
             </div>
             <div className="hero__cams">
               {CAMERAS.map((c) => (
@@ -80,9 +78,9 @@ export function HeroView({ data, samples, isStale, linkUp, theme }: HeroViewProp
                 </button>
               ))}
             </div>
-            <div className="hero__novideo">No camera feed yet. Showing the attitude horizon.</div>
-            <Tape side="left" title="Airspeed" unit="m/s" value={data?.hud.airspeed ?? null} pxPerUnit={10} step={2} bug={AIRCRAFT.cruiseSpeed} />
-            <Tape side="right" title="Height" unit={`m, limit ${AIRCRAFT.heightLimit}`} value={data?.hud.alt ?? null} pxPerUnit={4} step={5} limit={AIRCRAFT.heightLimit} />
+            <div className={`hero__novideo ${cameraAlert ? 'hero__novideo--alert' : ''}`}>{cameraNote}</div>
+            <Tape side="left" title="Airspeed" unit="m/s" value={data?.hud.airspeed ?? null} pxPerUnit={10} step={2} bug={AIRCRAFT.cruiseSpeed} stale={speedOld} />
+            <Tape side="right" title="Height" unit={`m, limit ${AIRCRAFT.heightLimit}`} value={height} pxPerUnit={4} step={5} limit={AIRCRAFT.heightLimit} stale={positionOld} />
             <button type="button" className="hero__pip" onClick={() => setView('map')} aria-label="Open the map">
               <MapView {...mapProps} compact />
               <span className="hero__pip-label">Map</span>
@@ -103,21 +101,21 @@ export function HeroView({ data, samples, isStale, linkUp, theme }: HeroViewProp
             </button>
           ))}
         </div>
-        <div className="hero__chip" title={data?.link.recording ? 'Recording telemetry' : 'Not recording'}>
-          <span className={`dot ${data?.link.recording ? 'dot--rec' : ''}`} />
-          <span className="hero__chip-text">{data?.link.recording ? 'Recording telemetry' : 'Not recording'}</span>
+        <div className="hero__chip" title={recording ? 'Recording telemetry' : 'Not recording'}>
+          <span className={`dot ${recording ? 'dot--rec' : ''}`} />
+          <span className="hero__chip-text">{recording ? 'Recording telemetry' : 'Not recording'}</span>
         </div>
       </div>
 
-      <dl className={`strip ${hudOld ? 'is-stale' : ''}`}>
+      <dl className="strip">
         {([
-          ['Airspeed', fmt(data?.hud.airspeed), 'm/s'],
-          ['Height', fmt(data?.hud.alt), 'm'],
-          ['Climb', fmt(data?.hud.climb), 'm/s'],
-          ['Heading', fmt(data?.hud.heading, 0), '°'],
-          ['From home', fmt(fromHome, 0), 'm'],
-        ] as const).map(([label, value, unit]) => (
-          <div key={label}>
+          ['Airspeed', fmt(data?.hud.airspeed), 'm/s', speedOld],
+          ['Height', fmt(height), 'm', positionOld],
+          ['Climb', fmt(data?.hud.climb), 'm/s', speedOld],
+          ['Heading', fmt(data?.hud.heading, 0), '°', speedOld],
+          ['From home', fmt(place && Math.hypot(place.north, place.east), 0), 'm', positionOld],
+        ] as const).map(([label, value, unit, old]) => (
+          <div key={label} className={old ? 'is-stale' : ''}>
             <dt>{label}</dt>
             <dd>
               {value}

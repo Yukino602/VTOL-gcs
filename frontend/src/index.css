@@ -209,7 +209,7 @@ button:focus-visible, input:focus-visible {
   white-space: nowrap;
 }
 
-.header__signals { display: flex; align-items: center; gap: 22px; margin-left: auto; }
+.header__signals { display: flex; flex-wrap: wrap; align-items: center; gap: 22px; margin-left: auto; }
 .signal { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
 .signal--caution { color: var(--caution); }
 .signal--off { color: var(--ink-2); }
@@ -245,7 +245,8 @@ button:focus-visible, input:focus-visible {
   transform: scaleX(0);
 }
 
-.btn__label { position: relative; }
+.btn__label { position: relative; display: inline-block; }
+.btn__status { position: absolute; inset: 0 -16px; text-align: center; }
 
 /* --- Hero (aircraft / camera / map) -------------------------------------- */
 .hero {
@@ -333,6 +334,8 @@ button:focus-visible, input:focus-visible {
   font-size: 13px;
   white-space: nowrap;
 }
+
+.hero__novideo--alert { background: var(--caution-bg); color: var(--caution); font-weight: 600; }
 
 .tape {
   position: absolute;
@@ -545,10 +548,12 @@ button:focus-visible, input:focus-visible {
 @media (max-width: 720px) {
   .hero__view { aspect-ratio: auto; height: 430px; max-height: none; }
   .hero--aircraft .hero__view { height: 560px; }
-  .hero__novideo, .hero__chip-text { display: none; }
+  .hero__novideo:not(.hero__novideo--alert), .hero__chip-text { display: none; }
+  .hero__novideo { top: 122px; }
   .hero__chip { top: 25px; padding: 9px; }
   .hero__cams { top: 70px; bottom: auto; }
   .tape { top: 224px; transform: translateY(-50%) scale(0.8); }
+  .hero__novideo--alert ~ .tape { top: 250px; }
   .hero__pip { right: auto; left: 50%; transform: translateX(-50%); width: 140px; min-width: 0; bottom: 10px; }
   .stage canvas { max-height: 100%; }
   .part-card { top: auto; bottom: 68px; left: 12px; right: 12px; width: auto; padding: 12px 14px; }
@@ -561,10 +566,10 @@ button:focus-visible, input:focus-visible {
 }
 
 /* --- Map ---------------------------------------------------------------- */
-.mapview { width: 100%; height: 100%; display: block; }
-.map__ring-label { font: 22px 'Barlow', sans-serif; fill: #9aa6b2; }
+.mapview { width: 100%; height: 100%; display: block; background: var(--map-bg); }
+.map__ring-label { font: 12px 'Barlow', sans-serif; fill: #9aa6b2; }
 .map__home { font: 700 24px 'Barlow', sans-serif; fill: var(--surface); }
-.map__caption { font: 26px 'Barlow', sans-serif; fill: var(--ink-2); }
+.map__caption { font: 14px 'Barlow', sans-serif; fill: var(--ink-2); }
 
 /* --- Details tabs ------------------------------------------------------- */
 .details { padding: 0; gap: 0; overflow: hidden; }
@@ -621,7 +626,7 @@ button:focus-visible, input:focus-visible {
 .attention--warning .attention__head { color: var(--warning); }
 .attention__title { font-weight: 700; }
 .attention__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.attention__item { color: var(--ink); }
+.attention__item { color: var(--ink); overflow-wrap: anywhere; }
 .attention__item--warning { font-weight: 600; }
 
 .tilt { display: flex; align-items: flex-end; gap: 12px; }

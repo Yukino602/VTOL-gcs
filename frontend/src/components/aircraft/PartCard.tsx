@@ -31,7 +31,7 @@ export function PartCard({ part, data, isStale, onClose }: PartCardProps) {
       {readings.length > 0 && (
         <dl className={`part-card__readings ${live ? '' : 'is-stale'}`}>
           {readings.map((r) => (
-            <div key={r.label}>
+            <div key={r.label} className={live && r.from && isStale(r.from) ? 'is-stale' : ''}>
               <dt>{r.label}</dt>
               <dd>
                 {r.value}

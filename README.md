@@ -49,6 +49,7 @@ VTOL-gcs/
 ├── frontend/                # React + TypeScript dashboard (see frontend/README.md)
 │   └── src/aircraft.ts      # Aircraft numbers (battery, cruise speed, geofence): update to real specs
 ├── tests/
+│   ├── test_telemetry.py    # Unit tests: MAVLink messages → values the UI shows
 │   └── smoke_test.py        # End-to-end test: mock drone → backend → WebSocket
 ├── docs/
 │   ├── message-contract.md  # What the firmware sends and the GCS expects
@@ -185,6 +186,8 @@ cd frontend; npm run lint; npm run build; cd ..   # lint, type check, build
 pip install ruff; ruff check backend mock_drone tests
 ```
 
+Unit tests (nothing needs to be running): `python -m unittest discover tests`
+
 End-to-end smoke test (needs the mock drone started with `--no-auto-arm` and the backend running):
 
 ```powershell
@@ -219,7 +222,7 @@ The firmware and the GCS both build to this list. See [`docs/message-contract.md
 |---|---|---|
 | Alive / armed / mode | `HEARTBEAT` | 1 Hz |
 | Roll, pitch, yaw | `ATTITUDE` | 10 Hz |
-| Airspeed, altitude, throttle, heading | `VFR_HUD` | 5 Hz |
+| Airspeed, throttle, heading | `VFR_HUD` | 5 Hz |
 | GPS position | `GLOBAL_POSITION_INT` | 5 Hz |
 | Battery voltage, current, % | `SYS_STATUS` | 2 Hz |
 | Motor and servo outputs | `SERVO_OUTPUT_RAW` | 5 Hz |

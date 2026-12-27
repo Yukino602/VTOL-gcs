@@ -62,7 +62,7 @@ async def run(url: str) -> None:
         await ws.send(json.dumps({"type": "command", "name": "arm"}))
         await wait_for(ws, "drone reports armed", lambda s: s["armed"] is True, 5)
         await wait_for(ws, "arm acknowledged in the message feed",
-                       lambda s: any(m["text"] == "arm: accepted" for m in s["messages"]), 5)
+                       lambda s: any(m["text"] == "Arm: accepted" for m in s["messages"]), 5)
 
 
 def main() -> int:

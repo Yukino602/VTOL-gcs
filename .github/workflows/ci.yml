@@ -43,6 +43,8 @@ jobs:
         run: pip install -r backend/requirements.txt -r mock_drone/requirements.txt ruff
       - name: Lint (ruff)
         run: ruff check backend mock_drone tests
+      - name: Unit tests
+        run: python -m unittest discover tests
       - name: Start mock drone
         run: |
           python mock_drone/mock_drone.py --no-auto-arm > mock_drone.log 2>&1 &

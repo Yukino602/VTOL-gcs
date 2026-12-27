@@ -5,6 +5,7 @@ Both sides build to this file. If you change it, tell the other side and update 
 
 - Protocol: **MAVLink 2**, `common` dialect
 - Aircraft: system ID `1`, component ID `1` (autopilot)
+- The ground station ignores messages from any other system or component ID (except the radio's own `RADIO_STATUS`)
 - Ground station: system ID `255`, component ID `190` (GCS)
 - Link: SiK 915 MHz radio, **57600 baud**, 8N1, no flow control
 
@@ -14,8 +15,8 @@ Both sides build to this file. If you change it, tell the other side and update 
 |---|---|---|---|
 | Alive, armed, flight mode | `HEARTBEAT` | 1 Hz | `type = MAV_TYPE_VTOL_TILTROTOR`, `autopilot = MAV_AUTOPILOT_GENERIC`, armed = `base_mode & MAV_MODE_FLAG_SAFETY_ARMED`, mode = `custom_mode` (see below) |
 | Attitude | `ATTITUDE` | 10 Hz | `roll`, `pitch`, `yaw` in **radians** |
-| Speed / height / heading | `VFR_HUD` | 5 Hz | `airspeed`, `groundspeed` m/s · `alt` m · `climb` m/s · `heading` deg · `throttle` % |
-| GPS position | `GLOBAL_POSITION_INT` | 5 Hz | `lat`, `lon` in **degE7** · `relative_alt` in **mm** · `hdg` in cdeg |
+| Speed / heading | `VFR_HUD` | 5 Hz | `airspeed`, `groundspeed` m/s · `climb` m/s · `heading` deg · `throttle` % |
+| GPS position | `GLOBAL_POSITION_INT` | 5 Hz | `lat`, `lon` in **degE7** · `relative_alt` in **mm** above the take-off point (the height we show, and the height limit) · `hdg` in cdeg. Send `lat` = `lon` = 0 until there is a fix |
 | Battery | `SYS_STATUS` | 2 Hz | `voltage_battery` **mV** · `current_battery` **cA** (10 mA) · `battery_remaining` % |
 | Motor / servo outputs | `SERVO_OUTPUT_RAW` | 5 Hz | PWM µs, channel map below |
 | Link quality | `RADIO_STATUS` | 1 Hz | Sent by the SiK radio itself, not the firmware |
@@ -32,7 +33,8 @@ Both sides build to this file. If you change it, tell the other side and update 
 | Return home | `COMMAND_LONG` | `MAV_CMD_NAV_RETURN_TO_LAUNCH` (20) | none |
 | GCS heartbeat | `HEARTBEAT` | 1 Hz | `type = MAV_TYPE_GCS`. The firmware uses this to detect telemetry loss (> 5 s) |
 
-The firmware must reply to every `COMMAND_LONG` with a `COMMAND_ACK`.
+The firmware must reply to every `COMMAND_LONG` with a `COMMAND_ACK`. The ground station repeats a command
+up to 3 times, 1 s apart, until it gets the reply, so receiving the same command twice must be harmless.
 
 ## Flight modes (`HEARTBEAT.custom_mode`)
 
@@ -59,5 +61,5 @@ The firmware must reply to every `COMMAND_LONG` with a `COMMAND_ACK`.
 
 ## Bandwidth
 
-About 3–5 kB/s in total, under the SiK radio's ~8 kB/s at the default 64 kbps air rate.
+About 1.1 kB/s in total. The serial port at 57600 baud can carry at most 5.76 kB/s.
 Video is **not** sent on this link (see the README).

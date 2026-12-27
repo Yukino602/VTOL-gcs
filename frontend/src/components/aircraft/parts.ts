@@ -1,5 +1,5 @@
 import { AIRCRAFT, PACK_WH } from '../../aircraft'
-import { fmt } from '../../format'
+import { clamp, fmt, outputPct } from '../../format'
 import type { Telemetry } from '../../types'
 
 export type PartId =
@@ -28,6 +28,8 @@ export interface Reading {
   label: string
   value: string
   unit?: string
+  /** The message this one comes from, when it is not the part's own */
+  from?: string
 }
 
 export interface PartInfo {
@@ -57,19 +59,18 @@ export interface PartInfo {
 }
 
 // Servo readings are what the flight controller asks for. They don't prove the part moved.
-const motorPct = (pwm: number | null | undefined) => (pwm ? Math.max(0, ((pwm - 1000) / 1000) * 100) : null)
-const elevonPct = (pwm: number | null | undefined) => (pwm ? ((pwm - 1500) / 500) * 100 : null)
+const elevonPct = (pwm: number | null | undefined) => (pwm ? clamp((pwm - 1500) / 5, -100, 100) : null)
 
 function motor(index: number, tilts: boolean): Pick<PartInfo, 'message' | 'read' | 'check'> {
   return {
     message: 'SERVO_OUTPUT_RAW',
     read: (d) => [
-      { label: 'Output', value: fmt(motorPct(d.servos.motors[index]), 0), unit: '%' },
+      { label: 'Output', value: fmt(outputPct(d.servos.motors[index]), 0), unit: '%' },
       { label: 'Signal', value: fmt(d.servos.motors[index], 0), unit: 'µs' },
-      { label: 'Tilt', value: tilts ? fmt(d.servos.tilt_deg, 0) : 'Fixed', unit: tilts ? '°' : undefined },
+      { label: 'Tilt', value: tilts ? fmt(d.servos.tilt_deg[index], 0) : 'Fixed', unit: tilts ? '°' : undefined },
     ],
     check: (d) => {
-      const pct = motorPct(d.servos.motors[index])
+      const pct = outputPct(d.servos.motors[index])
       if (pct === null) return { health: 'none', text: 'No signal' }
       if (!d.armed) return { health: 'ok', text: 'Off, motors disarmed' }
       if (pct > 95) return { health: 'caution', text: 'At full output' }
@@ -84,7 +85,7 @@ function elevon(index: number): Pick<PartInfo, 'message' | 'read' | 'check'> {
     read: (d) => [
       { label: 'Travel used', value: fmt(elevonPct(d.servos.elevons[index]), 0), unit: '%' },
       { label: 'Signal', value: fmt(d.servos.elevons[index], 0), unit: 'µs' },
-      { label: 'Roll', value: fmt(d.attitude.roll), unit: '°' },
+      { label: 'Roll', value: fmt(d.attitude.roll), unit: '°', from: 'ATTITUDE' },
     ],
     check: (d) => {
       const pct = elevonPct(d.servos.elevons[index])
@@ -200,7 +201,8 @@ export const PARTS: PartInfo[] = [
       { label: 'Pitch', value: fmt(d.attitude.pitch), unit: '°' },
       { label: 'Motors', value: d.armed ? 'Armed' : 'Disarmed' },
     ],
-    check: () => ({ health: 'ok', text: 'Responding' }),
+    check: ({ attitude: a }) =>
+      a.roll === null || a.pitch === null ? { health: 'warning', text: 'No attitude data' } : { health: 'ok', text: 'Responding' },
   },
   {
     id: 'gps',
@@ -215,10 +217,10 @@ export const PARTS: PartInfo[] = [
       { label: 'Latitude', value: fmt(d.position.lat, 5), unit: '°' },
       { label: 'Longitude', value: fmt(d.position.lon, 5), unit: '°' },
       { label: 'Height', value: fmt(d.position.relative_alt), unit: 'm' },
-      { label: 'Ground speed', value: fmt(d.hud.groundspeed), unit: 'm/s' },
+      { label: 'Ground speed', value: fmt(d.hud.groundspeed), unit: 'm/s', from: 'VFR_HUD' },
     ],
     check: ({ position: p }) =>
-      p.lat === null || (p.lat === 0 && p.lon === 0)
+      p.lat === null
         ? { health: 'caution', text: 'No position fix' }
         : { health: 'ok', text: 'Position known' },
   },
@@ -241,7 +243,7 @@ export const PARTS: PartInfo[] = [
     ],
     check: ({ radio: { rssi } }) => {
       if (rssi === null) return { health: 'none', text: 'No reading' }
-      return rssi < 60 ? { health: 'caution', text: 'Weak signal' } : { health: 'ok', text: 'Good signal' }
+      return rssi < AIRCRAFT.weakRssi ? { health: 'caution', text: 'Weak signal' } : { health: 'ok', text: 'Good signal' }
     },
   },
   {
@@ -283,9 +285,9 @@ export const PARTS: PartInfo[] = [
     view: [0.3, -0.2, 0.95],
     message: 'NAMED_VALUE_FLOAT',
     read: (d) => [
-      { label: 'Temperature', value: fmt(d.payload.temp_c), unit: '°C' },
-      { label: 'Humidity', value: fmt(d.payload.humidity, 0), unit: '%' },
-      { label: 'Rangefinder', value: fmt(d.payload.lidar_m), unit: 'm' },
+      { label: 'Temperature', value: fmt(d.payload.temp_c), unit: '°C', from: 'payload.temp_c' },
+      { label: 'Humidity', value: fmt(d.payload.humidity, 0), unit: '%', from: 'payload.humidity' },
+      { label: 'Rangefinder', value: fmt(d.payload.lidar_m), unit: 'm', from: 'payload.lidar_m' },
     ],
     check: (d) =>
       Object.keys(d.payload).length === 0 ? { health: 'none', text: 'No readings yet' } : { health: 'ok', text: 'Sending' },
