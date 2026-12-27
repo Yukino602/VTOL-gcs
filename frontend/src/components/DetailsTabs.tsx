@@ -28,7 +28,7 @@ const PHASE_FILL: Record<Phase, string> = {
   Hover: 'var(--phase-hover)',
   Transition: 'var(--accent-soft)',
   Cruise: 'var(--phase-cruise)',
-  Ground: 'var(--surface)',
+  Ground: 'var(--glass)',
 }
 
 function PowerTab({ data, samples, windowS, isStale }: DetailsTabsProps) {
@@ -194,7 +194,7 @@ interface DetailsTabsProps {
 export function DetailsTabs({ data, samples, windowS, isStale }: DetailsTabsProps) {
   const [tab, setTab] = useState<Tab>('power')
   return (
-    <section className="panel details" aria-label="Details">
+    <section className="details" aria-label="Details">
       <div className="details__tabs" role="tablist">
         {TABS.map(([id, label]) => (
           <button

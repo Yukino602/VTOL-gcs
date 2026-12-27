@@ -349,7 +349,7 @@ export function compassTexture(ink: string, accent: string): THREE.CanvasTexture
     if (d % 30 === 0) {
       c.globalAlpha = 1
       c.fillStyle = d === 0 ? accent : ink
-      c.font = `600 ${names[d] ? 50 : 32}px Barlow, sans-serif`
+      c.font = `700 ${names[d] ? 50 : 32}px B612, sans-serif`
       c.translate(0, -422)
       c.rotate(Math.PI) // reads the right way up from outside the ring, where the viewer is
       c.fillText(names[d] ?? String(d), 0, 0)

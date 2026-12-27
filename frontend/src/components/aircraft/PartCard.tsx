@@ -1,4 +1,6 @@
 import type { Telemetry } from '../../types'
+import { AttitudeDial, Dial } from '../Dial'
+import { Facts } from '../Facts'
 import { partHealth, type Choice, type PartInfo } from './parts'
 
 interface PartCardProps {
@@ -10,11 +12,13 @@ interface PartCardProps {
 
 const CHOICE: Record<Choice, string> = { bought: 'Bought', report: 'Picked in our report', open: 'Not chosen yet' }
 
-/** Live readings for the part picked on the 3D model. */
+/** Callout for the part picked on the 3D model. The line from the part runs on under its name. */
 export function PartCard({ part, data, isStale, onClose }: PartCardProps) {
   const { health, text, live } = partHealth(part, data, isStale)
   const readings = data && part.message && data.ages[part.message] !== undefined ? part.read(data) : []
   const age = data && part.message ? data.ages[part.message] : undefined
+  const main = readings.find((r) => r.gauge)
+  const specs = part.specs?.map((s) => `${s.label} ${s.value}${s.unit ? ` ${s.unit}` : ''}`)
 
   return (
     <aside className="part-card" aria-label={part.name}>
@@ -28,29 +32,19 @@ export function PartCard({ part, data, isStale, onClose }: PartCardProps) {
       </div>
       <span className={`part-card__health part-card__health--${health}`}>{text}</span>
       <p className="part-card__purpose">{part.purpose}</p>
-      {readings.length > 0 && (
-        <dl className={`part-card__readings ${live ? '' : 'is-stale'}`}>
-          {readings.map((r) => (
-            <div key={r.label} className={live && r.from && isStale(r.from) ? 'is-stale' : ''}>
-              <dt>{r.label}</dt>
-              <dd>
-                {r.value}
-                {r.unit && r.value !== '–' && <span>{r.unit}</span>}
-              </dd>
-            </div>
-          ))}
-        </dl>
+      {readings.length > 0 && data && (
+        <div className={`part-card__live ${live ? '' : 'is-stale'}`}>
+          {main?.gauge && <Dial key={part.id} gauge={main.gauge} value={main.value} unit={main.unit} label={main.label} />}
+          {part.horizon && <AttitudeDial roll={data.attitude.roll} pitch={data.attitude.pitch} />}
+          <Facts items={readings.filter((r) => r !== main).map((r) => ({ ...r, old: live && !!r.from && isStale(r.from) }))} />
+        </div>
       )}
+      {!live && age !== undefined && <span className="muted small">Last update {Math.round(age)} s ago</span>}
       <div className="part-card__product">
         <strong>{part.product}</strong>
-        <span className={`tag tag--${part.choice}`}>{CHOICE[part.choice]}</span>
-        {part.specs?.map((s) => (
-          <span key={s.label} className="part-card__spec">
-            {s.label}: {s.value} {s.unit}
-          </span>
-        ))}
+        <span>{CHOICE[part.choice]}</span>
+        {specs?.map((s) => <span key={s}>{s}</span>)}
       </div>
-      {!live && age !== undefined && <span className="muted small">Last update {Math.round(age)} s ago</span>}
     </aside>
   )
 }

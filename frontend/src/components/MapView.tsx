@@ -71,7 +71,7 @@ export function MapView({ track, place, heading, stale, compact = false }: MapVi
           ),
       )}
       <g transform={`translate(${w / 2} ${h / 2}) scale(${icon})`}>
-        <rect x="-22" y="-22" width="44" height="44" rx="10" fill="var(--ink)" />
+        <rect x="-22" y="-22" width="44" height="44" rx="22" fill="var(--ink)" />
         <text y="9" textAnchor="middle" className="map__home">
           H
         </text>
